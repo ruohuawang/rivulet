@@ -1173,7 +1173,8 @@ class StreamRuntime:
             messages: List[dict] = [
                 {"role": "system", "content": build_fast_system(self.cfg.coord_space)},
                 {"role": "user", "content": [
-                    {"type": "text", "text": task_prompt(goal, frame.width, frame.height, self.cfg.coord_space)},
+                    {"type": "text", "text": task_prompt(goal, frame.width, frame.height, self.cfg.coord_space,
+                                                          workspace=getattr(self, "workspace", WORKSPACE_ROOT))},
                     {"type": "image_url", "image_url": {"url": frame.data_uri()}},
                 ]},
             ]

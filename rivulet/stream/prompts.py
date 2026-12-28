@@ -72,10 +72,19 @@ def frame_observation_text(frame_w: int, frame_h: int, coord_space: str = "pixel
             f"坐标范围 x∈[0,{frame_w - 1}]，y∈[0,{frame_h - 1}]。")
 
 
-def task_prompt(goal: str, frame_w: int, frame_h: int, coord_space: str = "pixel") -> str:
-    return (f"任务目标：{goal}\n\n"
-            f"{frame_observation_text(frame_w, frame_h, coord_space)}\n"
-            "请观察截图并输出下一步动作行。")
+def task_prompt(goal: str, frame_w: int, frame_h: int, coord_space: str = "pixel", *,
+                workspace=None) -> str:
+    from rivulet.knowledge import context_for
+    from rivulet.skill_loader import skill_context
+    from rivulet.project_context import project_instructions
+
+    parts = [f"任务目标：{goal}\n\n"
+             f"{frame_observation_text(frame_w, frame_h, coord_space)}\n"
+             "请观察截图并输出下一步动作行。"]
+    for context in (project_instructions(), context_for(goal, workspace), skill_context(goal, workspace=workspace)):
+        if context:
+            parts.append(context)
+    return "\n\n".join(parts)
 
 
 def step_observation_text(step: int, max_steps: int, results: list[dict],

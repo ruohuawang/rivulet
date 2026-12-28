@@ -396,26 +396,30 @@ class RivuletTUI(App):
             log.write("\n".join(lines))
 
         elif cmd == "skill":
+            from rivulet.skill_loader import discover_skills, legacy_skill_path
             skills_dir = WORKSPACE_ROOT / "skill"
             if arg == "list" or not arg:
+                local = discover_skills()
+                names = [f"{s.name} — {s.description}" for s in local.values()]
                 if skills_dir.exists():
-                    ys = [y for y in skills_dir.glob("*.yaml") if not y.name.startswith("_")]
-                    if ys:
-                        log.write(Text("\n".join(f"  - {y.stem}" for y in ys)))
-                    else:
-                        log.write(Text("  无 Skill", style="dim"))
-                else:
-                    log.write(Text("  Skills 目录不存在", style="dim"))
+                    for y in sorted(skills_dir.glob("*.yaml")):
+                        try:
+                            legacy_skill_path(y.stem, skills_dir)
+                        except (OSError, ValueError):
+                            continue
+                        if y.stem.casefold() not in local:
+                            names.append(y.stem)
+                log.write(Text("\n".join(f"  - {name}" for name in names) if names else "  无 Skill"))
             else:
-                sf = skills_dir / f"{arg}.yaml"
-                if not sf.exists():
-                    log.write(Text(f"  Skill 不存在: {sf}", style="bold red"))
-                elif self._agent_running:
+                if self._agent_running:
                     log.write(Text("  [agent 正在运行中，请先 /break 或等待完成后加载 Skill]",
                                    style="dim yellow"))
                 else:
                     try:
-                        self.agent.load_skill(sf)
+                        if arg.casefold() in discover_skills():
+                            self.agent.load_local_skill(arg)
+                        else:
+                            self.agent.load_skill(legacy_skill_path(arg, skills_dir))
                         self.agent.reset()
                         log.write(Text(f"  已加载 Skill: {arg}", style="bold green"))
                     except Exception as e:

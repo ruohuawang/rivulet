@@ -1916,12 +1916,30 @@ class Agent:
     def _format_system_prompt(self):
         """返回完整 system prompt（{{WORKSPACE}} 占位符替换为实际工作区路径）"""
         base_prompt = self.system_prompt.replace("{{WORKSPACE}}", str(WORKSPACE_ROOT))
+        from rivulet.skill_loader import skill_context
+        local_context = skill_context(getattr(self, "_skill_task", ""))
+        selected = getattr(self, "_local_skill_text", "")
+        if local_context:
+            base_prompt += "\n\n" + local_context
+        if selected:
+            base_prompt += "\n\n" + selected
         if not self.session_id:
             return base_prompt
         plan_path = WORKSPACE_ROOT / "plan" / f"{self.session_id}.md"
         history_path = WORKSPACE_ROOT / "history" / f"{self.session_id}.md"
         wm_path = WORKSPACE_ROOT / "working_memory" / f"{self.session_id}.md"
         parts = [base_prompt]
+        # Explicitly managed records are reference data for this turn only.
+        from rivulet.knowledge import context_for
+        latest_user = next((m.get("content", "") for m in reversed(self.messages)
+                            if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+        from rivulet.project_context import project_instructions
+        project_context = project_instructions()
+        if project_context:
+            parts.append("\n" + project_context)
+        knowledge_context = context_for(latest_user[:4000], WORKSPACE_ROOT)
+        if knowledge_context:
+            parts.append("\n## 本地参考记录\n" + knowledge_context)
         # 告知 agent 关键路径与 home 共享说明（v2.3 软链直通语义）
         hp = _load_home_path()
         home_hint = ""
@@ -1985,6 +2003,7 @@ class Agent:
         return "\n".join(parts)
 
     def run(self, user_input, stream=True):
+        self._skill_task = user_input
         # 清除 /break 打断状态（打断后可继续输入开启新对话）
         self.interrupt_event.clear()
         # 回合间残留的 steer 消息（上回合结束前用户刚输入、循环未及消费）先注入：
@@ -2217,7 +2236,22 @@ class Agent:
             self.loop._set_phase(saved_phase, "压缩完成")
     
     def load_skill(self, skill_path):
-        apply_skill_to_agent(self, load_skill_yaml(skill_path))
+        skill_def = load_skill_yaml(skill_path)
+        if not hasattr(self, "_pre_workflow_prompt"):
+            self._pre_workflow_prompt = self.system_prompt
+        self._local_skill_text = ""
+        apply_skill_to_agent(self, skill_def)
+        return self
+
+    def load_local_skill(self, name):
+        from rivulet.skill_loader import load_skill
+        skill, body = load_skill(name)
+        if hasattr(self, "_pre_workflow_prompt"):
+            self.system_prompt = self._pre_workflow_prompt
+            del self._pre_workflow_prompt
+            self._skill_def = None
+            self._skill_dag = None
+        self._local_skill_text = f"## 本地技能说明\n### {skill.name}\n{body[:12000]}"
         return self
     
     def reset(self):

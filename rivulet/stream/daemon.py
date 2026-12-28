@@ -130,6 +130,7 @@ class DaemonServer:
             screen_source=screen_source, auto_watch=False,
             approval=self.broker, workspace=self.workspace,
         )
+        self.runtime.workspace = self.workspace
         guarded = getattr(self.runtime, "executor", None)
         from rivulet.effects.desktop_authority import DesktopAuthority
         self.desktop_authority = (desktop_authority or getattr(guarded, "desktop_authority", None)

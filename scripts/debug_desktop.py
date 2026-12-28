@@ -173,7 +173,8 @@ def collect_diagnostics() -> dict:
                 ep_mismatches.append({"section": section, "name": name,
                                       "expected": target, "installed": got})
 
-    scripts_dir = Path(sys.executable).parent / "Scripts"
+    import sysconfig
+    scripts_dir = Path(sysconfig.get_path("scripts"))
     launchers = {}
     for name, target in expected_all.items():
         exe = scripts_dir / f"{name}.exe"

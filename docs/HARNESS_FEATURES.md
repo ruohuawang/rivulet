@@ -1,6 +1,6 @@
 # Rivulet 与 DeepSeek Harness 功能对照
 
-本文帮助使用者选择运行方式、了解功能边界，并查找对应的使用入口。对照以仓库中的源码、包说明和配置为依据。DeepSeek Harness 下文简称 DSH。DSH 对照基于源码修订 `e018ed8b99eca2bef24dcd5299146e4e9ab002c4`。两个项目均可按配置启用不同能力，安装了代码不代表当前会话已启用相应功能。
+本文帮助使用者选择运行方式、了解功能边界，并查找对应的使用入口。DeepSeek Harness 下文简称 DSH。初次源码检查使用 `e018ed8b99eca2bef24dcd5299146e4e9ab002c4`，随后依据 [a27af8b](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) 的包说明复核功能变化。后一次复核覆盖包说明，尚未在该提交上运行 DSH 全套测试。两个项目均可按配置启用不同能力，安装了代码不代表当前会话已启用相应功能。
 
 ## 快速选择
 
@@ -26,7 +26,7 @@
 | 模型接口 | OpenAI 兼容接口、模型别名和默认/内网模型区；流式与非流式请求 | DeepSeek API Key、账户认证、pi-ai 配置的其他提供者；流式协议和请求重试插件 |
 | 模型选择 | CLI、Stream 和桌面共享配置，桌面提供模型设置 | 会话模型选择、辅助模型选择和提供者注册；具体模型能力取决于配置 |
 | 提示与上下文 | 根目录 AGENTS.md、规划、工作记忆、目标、技能及允许注入的知识记录参与提示组装 | 系统提示段、工作区指令、时间上下文、引用与技能可由插件贡献 |
-| 用量与压缩 | 记录用量并按估算窗口压缩历史；Stream 保留近期截图并摘要旧历史 | 用量计量、上下文压力估算和压缩插件；会话事件用于重建模型历史 |
+| 用量与压缩 | 记录用量并按估算窗口压缩历史；Stream 保留近期截图并摘要旧历史 | 用量计量、上下文压力估算和压缩插件；默认在窗口剩余 10% 或 32,768 token 时触发压缩，取较大的剩余量；支持 `/compact` 和溢出恢复 |
 
 ## 智能体与任务协作
 
@@ -67,7 +67,7 @@ Rivulet 附件文本解析包含 PDF、DOCX、XLSX 及多种文本格式。图�
 | 功能 | Rivulet | DSH |
 | --- | --- | --- |
 | 会话存储 | CLI 历史和工作记忆文件；后台使用 SQLite Journal、任务与事件投影 | 追加式会话事件，可选 JSONL 或 SQLite 后端，支持恢复、分叉和导出 |
-| 历史检索 | 工作区历史与记忆提供文本记录和召回 | 会话查询支持有界读取、谱系和 SQLite 全文搜索，依后端配置而定 |
+| 历史检索 | 工作区历史与记忆提供文本记录和召回 | 会话查询支持有界读取和谱系；独立搜索服务提供全文索引，面向模型的历史搜索工具为实验性可选项 |
 | 运行隔离 | 工作区执行租约和桌面会话互斥，限制同一物理桌面上的冲突 | Agent 和会话各自有作用域，子智能体提供者可在同进程或外部进程运行 |
 | 权限审批 | EffectRuntime 统一处理受控副作用；桌面/浏览器任务授权绑定目标、期限及动作类别，敏感或未知上下文可要求确认或拒绝 | 单次审批、权限预设和沙箱策略；没有审批答复者时拒绝相关请求 |
 | 命令约束 | CLI 审批、受控执行及权限策略；Stream DSL 固定动作集合 | Linux bwrap/Landlock、macOS Seatbelt、Windows 受限令牌等沙箱后端，具体限制依平台与策略 |
@@ -91,8 +91,14 @@ DSH 的文件策略可启用先读后改，Shell 和持久终端可以使用平�
 | 外部客户端 | 本地 HTTP/SSE、事件订阅及任务接口；DSH 插件可桥接 Rivulet CUA | TypeScript、Python SDK 通过 JSON-RPC 启动和控制 DSH；ACP 面向自动化客户端 |
 | 连接器 | 来源适配器和浏览器可连接特定来源；GitHub 提交来源需按配置启用 | 飞书、钉钉、企业微信、腾讯会议、Linear、Notion、腾讯文档等连接器按需安装 |
 | 消息机器人 | 未见与 DSH IM 插件相同的机器人管理入口 | 飞书/Lark、QQ 等 IM 机器人接入属于实验性能力 |
-| 服务接口 | 本地 HTTP/SSE 提供任务、停止、状态、事件、配置与帧接口；常驻服务提供版本化任务与工作流接口 | Web 通过 RPC 和事件流连接 Host；SDK/ACP 提供独立客户端接口 |
+| 服务接口 | 本地 HTTP/SSE 提供任务、停止、状态、事件、配置与帧接口；常驻服务提供版本化任务与工作流接口 | Web 通过 RPC 和事件流连接 Host；SDK/ACP 提供独立客户端接口，实验性 LiveShare 可共享会话 |
 | 桥接 | `plugins/rivulet-cua` 可将任务与截图接入 DSH，依赖独立 Rivulet Windows 应用和可用的视觉模型 | 插件使用认证回环连接，截图可能进入 DSH 附件存储；需保持 DSH 和模型服务可用 |
+
+### 可选的协作与交互能力
+
+DSH 提供默认关闭或实验性的语音输入、朗读、侧边分支对话和 LiveShare。语音输入需要配置识别提供者，朗读需要合成提供者。LiveShare 需要单独部署服务，所有者可选择查看或受限写入，并单独控制分叉。实验性 Auto Review 可在每次工具调用前使用模型审核，仍可能误判并产生额外用量。Rivulet 的桌面任务授权由本地策略和用户决定，未见等价的模型自动审核或多人共享会话入口。
+
+DSH 还可用 `present` 显式交付文件，并在每轮结束时展示工作区变更及差异，变更记录需要 Git。Rivulet 提供输出目录、任务附件和活动记录，未见与该工具等价的逐轮变更交付界面。
 
 ## 开发工具与验证
 
@@ -100,7 +106,7 @@ DSH 的文件策略可启用先读后改，Shell 和持久终端可以使用平�
 | --- | --- | --- |
 | 代码导航 | 文件搜索、读取与编辑工具，可通过命令运行项目检查；未见专用 LSP 工具 | `lsp` 工具支持定义、引用、实现和悬停信息，需自行配置语言服务器 |
 | 修改文件 | CLI 提供写入和编辑，受所配置的审批和 Effect 策略约束 | `read`、`read_image`、`write`、`edit`、`apply_patch`、`glob`、`grep`；可启用先读后改 |
-| 后台进程 | 命令工具可后台运行，常驻服务管理任务状态 | 持久 PTY 与后台作业工具支持进程交互、查询和停止 |
+| 后台进程 | 命令工具可后台运行，常驻服务管理任务状态 | 后台作业工具支持查询和停止；实验性持久 PTY 工具支持跨调用交互 |
 | 自动化接口 | Python 模块可调用智能体、工作流和常驻服务；本地接口可供客户端接入 | TypeScript、Python SDK 使用 JSON-RPC；ACP 服务面向支持该协议的客户端 |
 | 测试与评估 | 单元测试、桌面与浏览器策略测试、任务评测脚本和模拟 Stream 模型 | 单元、端到端、快照重放、Web 和性能测试；部分真实模型测试需要凭据 |
 
@@ -131,7 +137,7 @@ npx @deepseek-ai/dsh web
 
 - [Rivulet 使用与配置](../README.md) 和 [统一 CUA 使用说明](UNIFIED_CUA.md)。
 - [Rivulet 插件桥接说明](../plugins/rivulet-cua/README.md)。
-- [DSH 项目入口](https://github.com/deepseek-ai/deepseek-harness#readme)、[架构说明](https://github.com/deepseek-ai/deepseek-harness/blob/main/docs/architecture.md)和[包组目录](https://github.com/deepseek-ai/deepseek-harness/blob/main/packages/README.md)。
-- DSH 的[桌面操作](https://github.com/deepseek-ai/deepseek-harness/blob/main/packages/computer-use/README.md)、[浏览器提供者](https://github.com/deepseek-ai/deepseek-harness/blob/main/packages/browser-use/README.md)、[实验能力](https://github.com/deepseek-ai/deepseek-harness/blob/main/packages/experimental/README.md)、[调度](https://github.com/deepseek-ai/deepseek-harness/blob/main/packages/schedule/README.md)和[沙箱](https://github.com/deepseek-ai/deepseek-harness/blob/main/packages/sandbox/README.md)说明。
+- [DSH 项目入口](https://github.com/deepseek-ai/deepseek-harness#readme)、[架构说明](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/docs/architecture.md)和[包组目录](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/README.md)。
+- DSH 的[桌面操作](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/computer-use/README.md)、[浏览器提供者](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/browser-use/README.md)、[实验能力](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/experimental/README.md)、[调度](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/schedule/README.md)和[沙箱](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/sandbox/README.md)说明。
 
 本表不提供模型成功率或性能排名。实际效果取决于模型、权限、平台和任务，跨项目性能比较需要在相同任务和环境下测量。

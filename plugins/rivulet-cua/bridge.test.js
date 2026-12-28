@@ -25,6 +25,48 @@ import http from 'node:http'
 import crypto from 'node:crypto'
 import { syncBuiltinESMExports } from 'node:module'
 import { apply } from './index.js'
+import { resolveExecutable } from './index.js'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+test('resolves configured executable and honors the environment override', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rivulet-cua-test-'))
+  const previous = process.env.RIVULET_EXE
+  try {
+    delete process.env.RIVULET_EXE
+    const executable = join(root, 'Rivulet.exe')
+    writeFileSync(join(root, 'dsh-bridge.json'), JSON.stringify({ executable }))
+    assert.equal(resolveExecutable(root), executable)
+    process.env.RIVULET_EXE = 'override.exe'
+    assert.equal(resolveExecutable(root), 'override.exe')
+  } finally {
+    if (previous === undefined) delete process.env.RIVULET_EXE
+    else process.env.RIVULET_EXE = previous
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects an executable with the wrong version before preparing a daemon', async () => {
+  const previous = process.env.RIVULET_EXE
+  process.env.RIVULET_EXE = process.execPath
+  let command, cleanup
+  try {
+    apply({
+      commands: { register(value) { command = value } },
+      effect(fn) { cleanup = fn() },
+      agents: { list: () => [] },
+      llm: {}, attachments: {},
+    })
+    const result = await command.handler({ rawInput: 'test', signal: new AbortController().signal })
+    assert.equal(result.kind, 'error')
+    assert.match(result.text, /requires Rivulet 1\.0\.0/)
+  } finally {
+    if (cleanup) await cleanup()
+    if (previous === undefined) delete process.env.RIVULET_EXE
+    else process.env.RIVULET_EXE = previous
+  }
+})
 
 test('bridge authenticates and streams the selected DSH model', async () => {
   const oldCreate = http.createServer, oldRandom = crypto.randomBytes

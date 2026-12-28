@@ -1,12 +1,23 @@
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { join } from 'node:path'
-import { existsSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { isAbsolute, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { promisify } from 'node:util'
 
 export const name = 'rivulet-cua'
 export const inject = ['commands', 'llm', 'attachments', 'agents']
+const runFile = promisify(execFile)
+
+export function resolveExecutable(root) {
+  if (process.env.RIVULET_EXE) return process.env.RIVULET_EXE
+  try {
+    const config = JSON.parse(readFileSync(join(root, 'dsh-bridge.json'), 'utf8'))
+    if (typeof config.executable === 'string' && isAbsolute(config.executable)) return config.executable
+  } catch {}
+  return join(root, 'app', 'Rivulet.exe')
+}
 
 function secureEqual(a, b) {
   const x = Buffer.from(a || ''), y = Buffer.from(b || '')
@@ -51,7 +62,7 @@ export async function toHarnessRequest(body, attachments) {
 export function apply(ctx) {
   const token = randomBytes(32).toString('hex')
   const root = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Rivulet')
-  const exe = process.env.RIVULET_EXE || join(root, 'app', 'Rivulet.exe')
+  const exe = resolveExecutable(root)
   let selected, desktop, env, ready, prepared = false, closed = false
   const server = createServer(async (req, res) => {
     const fail = (status, message) => {
@@ -108,7 +119,7 @@ export function apply(ctx) {
   })
   ready = new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, '127.0.0.1', async () => {
       const port = server.address().port
       const workspace = process.env.RIVULET_WORKSPACE || join(homedir(), 'rivulet-workspace')
       env = { ...process.env, RIVULET_BASE_URL: 'http://127.0.0.1:' + port + '/v1',
@@ -116,6 +127,11 @@ export function apply(ctx) {
         RIVULET_DSH_CAPABILITIES: 'http://127.0.0.1:' + port + '/v1/capabilities',
         RIVULET_WORKSPACE: workspace }
       if (closed || !existsSync(exe)) { resolve(); return }
+      try {
+        const { stdout } = await runFile(exe, ['--version'], { windowsHide: true, timeout: 15000 })
+        if (stdout.trim() !== '1.0.0') throw new Error('Rivulet CUA requires Rivulet 1.0.0')
+      } catch (error) { reject(error); return }
+      if (closed) { resolve(); return }
       // The desktop executor is exclusive across workspaces. Reuse the
       // normal workspace and restart only an idle daemon with this bridge.
       const prepare = spawn(exe, ['--dsh-prepare'], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -142,6 +158,7 @@ export function apply(ctx) {
   ready.catch(error => console.warn('[rivulet-cua] ' + error.message))
   function submit(goal, signal) {
     return new Promise((resolve, reject) => {
+      if (signal.aborted) { reject(new Error('Request cancelled')); return }
       const child = spawn(exe, ['--dsh-submit'], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
       let out = ''
       const cancel = () => child.kill()
@@ -182,6 +199,7 @@ export function apply(ctx) {
   })
   ctx.effect(() => async () => {
     closed = true
+    await ready.catch(() => {})
     if (prepared && env && existsSync(exe)) {
       await new Promise(resolve => {
         const stop = spawn(exe, ['--dsh-stop'], { env, windowsHide: true, stdio: 'ignore' })

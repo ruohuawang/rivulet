@@ -134,6 +134,41 @@ def visual_diff_ratio(prev: Union[ScreenFrame, bytes, None],
         return 1.0
 
 
+
+def target_visual_diff(prev: ScreenFrame, curr: ScreenFrame, cmd, mapper) -> float:
+    """Compare the visible area around a pointer target in model-frame pixels.
+
+    Unrelated animation, clocks and other windows do not invalidate a click.
+    Keyboard actions use the full-frame comparison because they have no point.
+    """
+    if (prev.width, prev.height, prev.phys_width, prev.phys_height) != (
+            curr.width, curr.height, curr.phys_width, curr.phys_height):
+        return 1.0
+    args = getattr(cmd, "args", {}) or {}
+    x, y = args.get("x"), args.get("y")
+    if getattr(cmd, "name", "") == "drag":
+        x, y = args.get("x1"), args.get("y1")
+    if x is None or y is None or getattr(cmd, "name", "") not in {"click", "move", "scroll", "drag"}:
+        return visual_diff_ratio(prev, curr)
+    try:
+        import io
+        if mapper.space == "norm1000":
+            fx, fy = float(x) * prev.width / 1000, float(y) * prev.height / 1000
+        else:
+            fx, fy = float(x), float(y)
+        radius = 48
+        box = (max(0, int(fx) - radius), max(0, int(fy) - radius),
+               min(prev.width, int(fx) + radius), min(prev.height, int(fy) + radius))
+        if box[0] >= box[2] or box[1] >= box[3]:
+            return 1.0
+        with Image.open(io.BytesIO(prev.jpeg)) as a, Image.open(io.BytesIO(curr.jpeg)) as b:
+            a = a.crop(box).convert("RGB")
+            b = b.crop(box).convert("RGB")
+            diff = ImageChops.difference(a, b)
+            return sum(ImageStat.Stat(diff).mean) / (3 * 255.0)
+    except Exception:
+        return 1.0
+
 def to_data_uri(frame: ScreenFrame) -> str:
     """JPEG 字节 → OpenAI 多模态 image_url 可用的 data URI。"""
     return frame.data_uri()

@@ -76,6 +76,11 @@ class ActionExecutor:
 
     # ── 主入口 ──────────────────────────────────────────────────
     def execute(self, cmd: ActionCommand, mapper: CoordMapper) -> Dict[str, Any]:
+        from rivulet.vision.overlay import agent_cursor
+        with agent_cursor(self.overlay_ring and cmd.name in GUI_ACTIONS - {"open_url"}):
+            return self._execute(cmd, mapper)
+
+    def _execute(self, cmd: ActionCommand, mapper: CoordMapper) -> Dict[str, Any]:
         name = cmd.name
         a = cmd.args
         if name in ("say", "done", "screenshot"):
@@ -144,12 +149,18 @@ class ActionExecutor:
 
             if name == "type":
                 text = str(a.get("text", ""))
+                if self.overlay_ring:
+                    from rivulet.vision.overlay import show_cursor_ring
+                    show_cursor_ring()
                 r = act.type_text(text)
                 preview = text[:16] + ("…" if len(text) > 16 else "")
                 return self._merge(f"type({preview!r})", name, r, True, f"{len(text)} 字")
 
             if name == "key":
                 keys = str(a.get("keys", ""))
+                if self.overlay_ring:
+                    from rivulet.vision.overlay import show_cursor_ring
+                    show_cursor_ring()
                 r = act.press_key(keys)
                 return self._merge(f"key({keys})", name, r, True)
 

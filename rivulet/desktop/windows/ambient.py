@@ -697,16 +697,9 @@ class AmbientWindow(QWidget):
 
     # ── 位置持久化：只写稳定锚点，合并已有配置键 ──────────────────────
     def _load_position(self) -> None:
-        pos = None
-        if self._state_file and self._state_file.exists():
-            try:
-                data = json.loads(self._state_file.read_text(encoding="utf-8"))
-                xy = data.get("ambient_pos")
-                if isinstance(xy, list) and len(xy) == 2:
-                    pos = QPoint(int(xy[0]), int(xy[1]))
-            except Exception:
-                pass
-        self._anchor = self._constrain_anchor(pos if pos is not None else self._default_pos())
+        # Each launch starts at the primary screen's usable bottom-right.
+        # Dragging remains available during the current desktop session.
+        self._anchor = self._default_pos()
         self._decide_expand_direction()
         self._snap_to(False)
         self._set_ui_state(COLLAPSED)

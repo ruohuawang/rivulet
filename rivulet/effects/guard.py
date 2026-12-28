@@ -75,8 +75,8 @@ class GuardedExecutor:
         # C08：逻辑动作序号按 (task_id, step) 确定性分配，进程重启重投递同一任务时
         # 复用同一逻辑身份（command_id），新动作才分配新序号。
         self._idx_seq: dict = {}
-        from rivulet.effects.desktop_authority import DesktopAuthority
-        self.desktop_authority = DesktopAuthority()
+        from rivulet.effects.desktop_authority import VisualDesktopAuthority
+        self.desktop_authority = VisualDesktopAuthority()
         self.cua_preferences = lambda: {}
         self._automatic_desktop_grants = set()
 
@@ -123,7 +123,9 @@ class GuardedExecutor:
             effective_run = str(run_id or task_id)
             if authority.is_task_revoked(task_id, effective_run):
                 return self._denied(cmd, "当前桌面任务授权已撤销")
-            desktop_evidence = authority.inspect_session(cmd, mapper, task_id, effective_run)
+            diagnostics = []
+            desktop_evidence = authority.inspect_session(
+                cmd, mapper, task_id, effective_run, diagnostics=diagnostics)
             desktop_grant = authority.task_grant(task_id, effective_run)
             if (desktop_grant is not None and desktop_grant.id in self._automatic_desktop_grants
                     and not self.cua_preferences().get("auto_approve", False)):
@@ -155,7 +157,8 @@ class GuardedExecutor:
                 desktop_evidence = fresh
             if desktop_evidence is None:
                 # Failed action checks must never reopen the task approval dialog.
-                return self._denied(cmd, "当前动作无法核验或属于敏感操作，请停止并检查动作详情")
+                reason = diagnostics[0] if diagnostics else "当前动作无法核验"
+                return self._denied(cmd, reason)
             approval_id = self.permissions.approve(req, once=True, ttl_s=60)
         elif dec.effect != ALLOW:
             if not spec.approval_required:
@@ -222,6 +225,7 @@ class GuardedExecutor:
         if box.get("grant_denied"):
             base["grant_denied"] = True
             base["ok"] = False
+            base["stale"] = True
         if box.get("stale"):
             base["stale"] = True
             base["ok"] = False

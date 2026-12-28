@@ -56,7 +56,7 @@ from rivulet.stream.prompts import (
     step_observation_text, task_prompt, watch_prompt,
 )
 from rivulet.stream.screen import (
-    ScreenFrame, capture_frame, save_frame, visual_diff_ratio,
+    ScreenFrame, capture_frame, save_frame, visual_diff_ratio, target_visual_diff,
 )
 
 __all__ = ["StreamConfig", "StreamRuntime", "ShutdownResult", "DrainResult", "parse_reflect_json"]
@@ -1145,6 +1145,7 @@ class StreamRuntime:
         operation_limit_hit = False
         denied_reason = ""
         failed_completion_attempts = 0
+        stale_retries = 0
         burst = 0
         reflect_rounds = 0
         if hasattr(self, "cua_preferences"):
@@ -1308,8 +1309,9 @@ class StreamRuntime:
                             if _af is None:
                                 return True, ""
                             fresh = grab(f"step{_step}-precheck", emit=False)
-                            diff = visual_diff_ratio(_af, fresh)
-                            if diff > _thr:
+                            diff = target_visual_diff(_af, fresh, _cmd, mapper)
+                            threshold = max(_thr, 0.10) if _cmd.name in {"click", "move", "scroll", "drag"} else _thr
+                            if diff > threshold:
                                 return False, "stale_frame"
                             return True, ""
 
@@ -1334,7 +1336,8 @@ class StreamRuntime:
                         denied_reason = str(res.get("detail") or "操作未获授权")
                         terminated = True
                     if res.get("stale"):
-                        denied_reason = "桌面状态已变化，请重新观察后再执行"
+                        # Stop this model stream. Its remaining coordinates
+                        # refer to the old screen and must never be dispatched.
                         terminated = True
                     if res.get("stale"):
                         # C08：界面已变化，拒绝旧坐标并重新观察后再继续
@@ -1364,25 +1367,6 @@ class StreamRuntime:
                             parser._buf = ""  # 异常/终止流不 flush 未确认残余命令
                             break
 
-                # A standalone browser-homepage request has a deterministic first
-                # action. It still passes through the same task authorization gate.
-                if steps == 1:
-                    from rivulet.stream.browser_launch import requested_homepage
-                    homepage = requested_homepage(goal)
-                    if homepage:
-                        handle(ActionCommand("open_url", {"url": homepage}, f'open_url "{homepage}"'))
-                        if any(r.get("denied") for r in results):
-                            status = "incomplete"
-                            summary = str(results[-1].get("detail") or "网页打开操作未获授权")
-                            break
-                        messages.append({"role": "user", "content": [
-                            {"type": "text", "text": step_observation_text(
-                                steps, self.cfg.max_steps, results, 0.0,
-                                frame.width, frame.height, self.cfg.coord_space,
-                                "已请求浏览器打开网页，请根据最新截图确认实际页面。")},
-                            {"type": "image_url", "image_url": {"url": frame.data_uri()}},
-                        ]})
-
                 resp, _egress_meta = self._egress_call(
                     task_id, llm, {"messages": messages, "max_tokens": self.cfg.max_tokens},
                     lambda: llm.stream(messages, on_token=on_token,
@@ -1402,7 +1386,11 @@ class StreamRuntime:
                 for err in parse_errors:
                     self._emit("parse.error", task_id=task_id, step=steps, **err)
                 if parse_errors:
-                    action_failed = True
+                    # A malformed block never executed. Reject completion in
+                    # this stream below, then allow a fresh observation.
+                    # Keep any prior real GUI failure latched until repaired.
+                    results.append({"ok": False, "gui": False, "name": "parse",
+                                    "detail": "动作格式无效。请使用单行指令，例如 click 100 200 或 done \"摘要\"。"})
 
                 if self._cancel.is_set() or getattr(resp, "stop_reason", "") == "interrupted":
                     status = "stopped"
@@ -1456,6 +1444,20 @@ class StreamRuntime:
                     {"type": "text", "text": obs_text},
                     {"type": "image_url", "image_url": {"url": frame.data_uri()}},
                 ]})
+
+                if any(r.get("stale") for r in results):
+                    stale_retries += 1
+                    if stale_retries >= 3:
+                        status = "incomplete"
+                        summary = "屏幕连续变化，无法核验动作。请稳定目标窗口后重试。"
+                        break
+                    messages.append({"role": "user", "content":
+                        "上一动作因画面变化未执行。请根据最新截图重新定位目标，再决定下一步。"})
+                    self._emit("action.rejected", task_id=task_id, step=steps,
+                               reason="stale_frame_retry")
+                    continue
+                if any(r.get("gui") and r.get("ok") for r in results):
+                    stale_retries = 0
 
                 if st["done"] and parse_errors:
                     status = "incomplete"

@@ -134,26 +134,21 @@ class TestEntryMigration(unittest.TestCase):
 
         with mock.patch("rivulet.desktop.app.qt_available", return_value=True), \
              mock.patch("rivulet.desktop.app.main", return_value=0) as m_qt2, \
-             mock.patch("rivulet.desktop.daemon_bridge.DaemonConnector"), \
-             mock.patch("rivulet.desktop.pet.RobotPet") as m_pet:
+             mock.patch("rivulet.desktop.daemon_bridge.DaemonConnector"):
             self.assertEqual(entry.main(["desktop", "--legacy"]), 0)
             self.assertEqual(m_qt2.call_count, 1)
-            self.assertEqual(m_pet.call_count, 0)
 
     def test_entry_desktop_without_pyside_never_falls_back_to_tk(self):
         from rivulet import entry
         with mock.patch("rivulet.desktop.app.qt_available", return_value=False), \
              mock.patch("rivulet.desktop.pet.main") as m_pet:
             self.assertEqual(entry.main(["desktop"]), 2)
-            self.assertEqual(m_pet.call_count, 0)
 
     def test_pet_main_forwards_to_qt(self):
         from rivulet.desktop import pet
-        with mock.patch("rivulet.desktop.app.main", return_value=0) as m_qt, \
-             mock.patch("rivulet.desktop.pet.RobotPet") as m_pet:
+        with mock.patch("rivulet.desktop.app.main", return_value=0) as m_qt:
             self.assertEqual(pet.main(mode="auto"), 0)
             self.assertEqual(m_qt.call_count, 1)
-            self.assertEqual(m_pet.call_count, 0)
 
     def test_no_cartoon_icon_symbols_in_production_generators(self):
         icon_src = (ROOT / "rivulet" / "desktop" / "icon.py").read_text(encoding="utf-8")

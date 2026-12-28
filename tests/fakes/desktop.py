@@ -19,7 +19,7 @@ class FakeDesktopAuthority(DesktopAuthority):
             return None
         return DesktopEvidence(str(task_id), str(run_id), (), '', 'Windows 桌面', None, True)
 
-    def inspect_session(self, cmd, mapper, task_id, run_id):
+    def inspect_session(self, cmd, mapper, task_id, run_id, *, diagnostics=None):
         if not task_id or not run_id:
             return None
         window = (42, 'fake.exe', 1.0, 10)

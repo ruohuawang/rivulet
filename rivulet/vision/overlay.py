@@ -10,6 +10,7 @@
 import ctypes
 import threading
 import time
+from contextlib import contextmanager
 from ctypes import wintypes
 
 try:
@@ -52,7 +53,7 @@ if _user32 is not None:
     _user32.SetWindowPos.restype = wintypes.BOOL
     _user32.DestroyWindow.argtypes = [_HWND]
     _user32.DefWindowProcW.argtypes = [_HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    _user32.DefWindowProcW.restype = ctypes.c_long
+    _user32.DefWindowProcW.restype = ctypes.c_ssize_t
     _kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
     _kernel32.GetModuleHandleW.restype = wintypes.HMODULE
     _gdi32.CreateBitmap.argtypes = [ctypes.c_int, ctypes.c_int, wintypes.UINT,
@@ -106,7 +107,7 @@ def set_enabled(enabled: bool) -> None:
     _enabled = bool(enabled)
 
 
-def _ring_png(size: int = 56, color=(236, 64, 64), width: int = 5):
+def _ring_png(size: int = 56, color=(42, 245, 212), width: int = 5):
     """生成圆环 RGBA 图（中心透明、外缘柔边）。"""
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -114,14 +115,33 @@ def _ring_png(size: int = 56, color=(236, 64, 64), width: int = 5):
     r = size // 2 - width // 2 - 2
     cx = cy = size // 2
     # 外圈（半透明粗环）+ 内圈（实心细环），两点钟方向开口指示方位
-    dr.ellipse([cx - r, cy - r, cx + r, cy + r], outline=color + (90,), width=width + 2)
+    dr.ellipse([cx - r, cy - r, cx + r, cy + r], outline=color + (125,), width=width + 3)
+    dr.ellipse([cx - r + 2, cy - r + 2, cx + r - 2, cy + r - 2],
+               outline=(245, 255, 252, 255), width=2)
     dr.ellipse([cx - r, cy - r, cx + r, cy + r], outline=color + (255,), width=2)
     # 顶部小箭头提示"即将点击此处"
     dr.polygon([(cx - 4, cy - r - 6), (cx + 4, cy - r - 6), (cx, cy - r + 2)], fill=color + (255,))
     return img
 
 
-def _show_ring_at(x: int, y: int, ms: int = _RING_DEFAULT_MS) -> None:
+_CURSOR_HOTSPOT = (10, 8)
+
+
+def _cursor_png():
+    """Draw a thick Jade Glass pointer halo at the physical pointer hotspot."""
+    from PIL import Image, ImageDraw
+    scale = 3
+    image = Image.new("RGBA", (48 * scale, 52 * scale))
+    draw = ImageDraw.Draw(image)
+    points = [(10, 8), (10, 38), (18, 31), (24, 45), (30, 42),
+              (24, 29), (35, 28)]
+    points = [(x * scale, y * scale) for x, y in points]
+    draw.polygon(points, fill="#9FD5BC")
+    draw.line(points + [points[0]], fill="#206448", width=4 * scale, joint="curve")
+    return image.resize((48, 52), Image.Resampling.LANCZOS)
+
+
+def _show_ring_at(x: int, y: int, ms: int = _RING_DEFAULT_MS, *, follow_stop=None) -> None:
     """在 (x,y) 显示圆环 ms 毫秒后自动销毁（无阻塞：内部后台线程）。"""
     if not _enabled or _user32 is None:
         return
@@ -130,8 +150,9 @@ def _show_ring_at(x: int, y: int, ms: int = _RING_DEFAULT_MS) -> None:
         hwnd = None
         try:
             from PIL import Image
-            img = _ring_png()
+            img = _cursor_png() if follow_stop is not None else _ring_png()
             w, h = img.size
+            offset_x, offset_y = (_CURSOR_HOTSPOT if follow_stop is not None else (w // 2, h // 2))
             # 位图数据 → 预乘 alpha 的 BGRA（AC_SRC_ALPHA 合成要求 premultiplied
             # 像素；RGBA 直出不预乘，半透明边缘按预乘公式合成会明显偏亮发白）
             rgba = img.tobytes("raw", "RGBA")
@@ -174,12 +195,18 @@ def _show_ring_at(x: int, y: int, ms: int = _RING_DEFAULT_MS) -> None:
 
             hwnd = _user32.CreateWindowExW(
                 0, cls, None, 0x80000000,  # WS_POPUP
-                x - w // 2, y - h // 2, w, h,
+                x - offset_x, y - offset_y, w, h,
                 None, None, hinst, None)
             if not hwnd:
                 return
             # WS_EX_LAYERED|TOOLWINDOW|TRANSPARENT（不抢焦点、不拦鼠标）
-            _user32.SetWindowLongW(hwnd, -20, 0x00080000 | 0x00000080 | 0x00000020)
+            _user32.SetWindowLongW(hwnd, -20, 0x00080000 | 0x00000080 | 0x00000020 | 0x08000000)
+            try:
+                affinity = _user32.SetWindowDisplayAffinity
+                affinity.argtypes = [_HWND, wintypes.DWORD]
+                affinity(hwnd, 0x11)
+            except (AttributeError, OSError):
+                pass
             # 置顶必须 SetWindowPos(HWND_TOPMOST)：SetWindowLongW 设置的
             # WS_EX_TOPMOST 位不会真正改变 Z 序（官方文档亦要求走 SetWindowPos）
             _user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0,
@@ -201,17 +228,25 @@ def _show_ring_at(x: int, y: int, ms: int = _RING_DEFAULT_MS) -> None:
                     return
                 old = _gdi32.SelectObject(hdc_mem, hbmp)
                 # BLENDFUNCTION 四字节：BlendOp=AC_SRC_OVER(0) | BlendFlags=0 |
-                # SourceConstantAlpha=0（per-pixel alpha 时忽略）| AlphaFormat=AC_SRC_ALPHA(1)。
+                # SourceConstantAlpha=255 保留每像素透明度 | AlphaFormat=AC_SRC_ALPHA(1)。
                 # AlphaFormat 只接受 0/1，填 255 会使 UpdateLayeredWindow 恒失败（无任何报错）
-                b = (ctypes.c_ubyte * 4)(0, 0, 0, 1)
-                pt_dst = (ctypes.c_long * 2)(x - w // 2, y - h // 2)
+                b = (ctypes.c_ubyte * 4)(0, 0, 255, 1)
+                pt_dst = (ctypes.c_long * 2)(x - offset_x, y - offset_y)
                 pt_src = (ctypes.c_long * 2)(0, 0)
                 sz = (ctypes.c_long * 2)(w, h)
                 ok = _user32.UpdateLayeredWindow(hwnd, hdc_screen, pt_dst, sz,
                                                  hdc_mem, pt_src, 0, ctypes.byref(b), 2)  # ULW_ALPHA
                 if not ok:
                     return  # 高亮为纯视觉增强：失败静默降级（不破坏动作本身）
-                time.sleep(ms / 1000.0)
+                if follow_stop is None:
+                    time.sleep(ms / 1000.0)
+                else:
+                    point = wintypes.POINT()
+                    while not follow_stop.wait(0.025):
+                        if _user32.GetCursorPos(ctypes.byref(point)):
+                            _user32.SetWindowPos(hwnd, wintypes.HWND(-1),
+                                                 point.x - offset_x, point.y - offset_y,
+                                                 0, 0, 0x0001 | 0x0010)
             finally:
                 if hdc_mem:
                     _gdi32.DeleteDC(hdc_mem)
@@ -231,8 +266,8 @@ def _show_ring_at(x: int, y: int, ms: int = _RING_DEFAULT_MS) -> None:
     threading.Thread(target=_run, daemon=True, name="agent-ring").start()
 
 
-_WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_long, wintypes.HWND, wintypes.UINT,
-                              wintypes.WPARAM, wintypes.LPARAM)
+_WNDPROC = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
+    ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
 
 def _wnd_proc(hwnd, msg, wparam, lparam):
@@ -254,3 +289,40 @@ def show_ring(x, y, ms: int = _RING_DEFAULT_MS) -> None:
         _show_ring_at(int(x), int(y), int(ms))
     except Exception:
         pass
+
+
+def show_cursor_ring() -> None:
+    """Highlight the current pointer before keyboard input on Windows."""
+    if _user32 is None or not _enabled:
+        return
+    try:
+        point = wintypes.POINT()
+        if _user32.GetCursorPos(ctypes.byref(point)):
+            show_ring(point.x, point.y)
+    except (AttributeError, OSError):
+        pass
+
+
+@contextmanager
+def agent_cursor(enabled=True):
+    """Show a click-through green pointer while an agent dispatches input."""
+    if not enabled or not _enabled or _user32 is None:
+        yield
+        return
+    point = wintypes.POINT()
+    try:
+        available = _user32.GetCursorPos(ctypes.byref(point))
+    except (AttributeError, OSError):
+        available = False
+    if not available:
+        yield
+        return
+    stop = threading.Event()
+    _show_ring_at(point.x, point.y, follow_stop=stop)
+    try:
+        yield
+    finally:
+        # Keep the pointer visible briefly even for an immediate click.
+        timer = threading.Timer(0.5, stop.set)
+        timer.daemon = True
+        timer.start()

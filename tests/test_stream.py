@@ -195,14 +195,16 @@ class TestRuntime(unittest.TestCase):
                            auto_watch=False, egress_guard=make_offline_egress_guard())
         return rt
 
-    def test_browser_homepage_uses_controlled_first_action(self):
-        llm = MockStreamLLM(script=['done "已看到网页"\n'], chunk_delay=0)
-        rt = self._runtime(llm=llm, reflect=False)
+    def test_browser_homepage_uses_visual_actions(self):
+        llm = MockStreamLLM(script=['click 100 200\n', 'key ctrl+l\n',
+                                    'type "huggingface.co"\n', 'key enter\n',
+                                    'done "已看到网页"\n'], chunk_delay=0)
+        rt = self._runtime(llm=llm, reflect=False, max_steps=8)
         try:
             tid = rt.submit("打开浏览器，进入huggingface")
             self.assertTrue(rt.wait_for(tid, timeout=10))
-            self.assertEqual([r["name"] for r in rt.executor.records], ["open_url"])
-            self.assertEqual(rt.executor.records[0]["args"]["url"], "https://huggingface.co")
+            self.assertEqual([r["name"] for r in rt.executor.records],
+                             ["click", "key", "type", "key"])
             self.assertEqual(rt.status()["last_result"]["status"], "completed")
         finally:
             rt.close()
@@ -214,7 +216,7 @@ class TestRuntime(unittest.TestCase):
                         "gui": True, "detail": "启动失败"}
 
         llm = _SeqReflectLLM(
-            script=['done "完成"\n'] * 3,
+            script=['click 100 200\ndone "完成"\n'] * 3,
             reflections=[{"task_completed": True, "should_continue": False,
                           "summary": "完成", "next_instruction": ""}])
         rt = StreamRuntime(stream_config=StreamConfig(max_steps=3, settle_s=0,

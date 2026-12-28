@@ -80,53 +80,58 @@ class DesktopAuthority:
                          if g.task_id == str(task_id) and g.run_id == str(run_id)
                          and (not g.expires or self.clock() < g.expires)), None)
 
-    def inspect_session(self, cmd, mapper, task_id, run_id):
+    def inspect_session(self, cmd, mapper, task_id, run_id, *, diagnostics=None):
         """Inspect a Windows desktop action for an explicitly approved session.
 
         Win32 establishes window/process identity even when a visual control has
         no UIA identifier. Unknown controls are covered only by the user's
         explicit cross-window desktop grant. Known sensitive actions are blocked.
         """
+        def reject(reason):
+            if diagnostics is not None:
+                diagnostics.append(reason)
+            return None
+
         kind = _normalize_kind(cmd)
         if kind == "open_url" and task_id and run_id:
             url = str((getattr(cmd, "args", {}) or {}).get("url", ""))
             return DesktopEvidence(str(task_id), str(run_id), (), "", "默认浏览器",
                                    ("open_url", url), True)
         if not task_id or not run_id or kind not in {"click", "type", "key", "move", "scroll"}:
-            return None
+            return reject('动作类型不受支持或缺少任务身份')
         args = getattr(cmd, "args", {}) or {}
         if _SENSITIVE_RE.search(_command_text(cmd)):
-            return None
+            return reject('动作包含敏感操作信息')
         if kind == "click" and (str(args.get("button") or "left").lower() != "left"
                                 or int(args.get("clicks") or 1) != 1):
-            return None
+            return reject('当前授权仅支持普通单击')
         if kind == "type" and any(ord(c) < 32 for c in str(args.get("text") or "")):
-            return None
+            return reject('输入包含控制字符')
         if kind == "key" and str(args.get("keys") or "").lower().strip() not in {
                 "enter", "tab", "esc", "escape", "up", "down", "left", "right",
                 "home", "end", "pageup", "pagedown", "ctrl+l", "ctrl+tab", "alt+tab", "win",
                 "ctrl+a", "ctrl+c", "ctrl+v", "space", "backspace", "f5", "win+r"}:
-            return None
+            return reject('按键组合不在允许范围内')
         try:
             provider = self.verifier.provider
             api = provider.win32
             if api is None:
-                return None
+                return reject('Windows 窗口身份服务不可用')
 
             def window_identity(hwnd):
                 if not hwnd or not api.is_window(hwnd):
-                    return None
+                    return reject('目标窗口身份不可用')
                 _, pid = api.window_pid(hwnd)
                 exe, created = api.process_identity(pid)
                 if not pid or not exe or not created:
-                    return None
+                    return reject('目标进程身份不可用')
                 if os.path.basename(exe).lower() in {"consent.exe", "winlogon.exe", "logonui.exe"}:
-                    return None
+                    return reject('系统安全窗口不可操作')
                 return (pid, exe, created, int(hwnd))
 
             foreground = window_identity(api.foreground_hwnd())
             if not foreground:
-                return None
+                return reject('无法核验当前前台窗口')
             # The Windows Run dialog accepts arbitrary commands. Only a cleared
             # field followed by a plain browser name may be submitted here.
             run_dialog = (os.path.basename(foreground[1]).lower() == 'explorer.exe'
@@ -141,16 +146,16 @@ class DesktopAuthority:
                 elif kind == 'type' and state == (foreground, 'selected'):
                     if not re.fullmatch(r'(?i)(firefox|chrome|msedge|brave|opera)(\.exe)?',
                                         str(args.get('text') or '').strip()):
-                        return None
+                        return reject('运行窗口不接受此输入')
                 elif kind == 'key' and keys == 'enter' and state == (foreground, 'typed'):
                     pass
                 else:
-                    return None
+                    return reject('运行窗口操作未通过核验')
             if kind == "key" and str(args.get("keys") or "").lower().strip() == "ctrl+l":
                 if os.path.basename(foreground[1]).lower() not in {
                         "firefox.exe", "chrome.exe", "msedge.exe", "brave.exe",
                         "opera.exe", "vivaldi.exe"}:
-                    return None
+                    return reject('请先打开浏览器，再定位地址栏')
             coords = self.verifier.physical_coords(cmd, mapper)
             if kind in {"click", "move", "scroll"} and coords is not None:
                 hwnd = api.window_from_point(*coords)
@@ -160,16 +165,16 @@ class DesktopAuthority:
                 target = foreground
                 ctx = provider.focused_control() if kind in {"type", "key"} else provider.foreground_context()
             if not target:
-                return None
+                return reject('无法核验目标窗口')
             if ctx.sensitive or ctx.is_password or _SENSITIVE_RE.search(ctx.control_name or ""):
-                return None
+                return reject('目标控件包含敏感操作')
             if kind == "click" and _EXTRA_LINK_RISK.search(ctx.control_name or ""):
-                return None
+                return reject('目标链接需要单独确认')
             if (kind == "type" or (kind == "key" and str(args.get("keys") or "").lower().strip()
                                    not in {"alt+tab", "win"})) and os.path.basename(target[1]).lower() in {
                     "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe",
                     "wt.exe", "conhost.exe"}:
-                return None
+                return reject('终端输入已被拦截')
             # Bind this particular dispatch to the observed target and focus.
             # A session grant may span windows, but each dispatch is rechecked.
             control = (ctx.target_control_identity, ctx.focus_control_identity,
@@ -178,7 +183,7 @@ class DesktopAuthority:
             return DesktopEvidence(str(task_id), str(run_id), target, repr(control),
                                    os.path.basename(target[1]), snapshot, True)
         except Exception:
-            return None
+            return reject('Windows 窗口或控件信息读取失败')
 
     def record_dispatch(self, evidence, cmd, succeeded):
         """Track the narrow Run-dialog browser launch sequence per task."""
@@ -292,3 +297,49 @@ def restore_approved_window(scope):
         return bool(set_foreground(hwnd)) and api.foreground_hwnd() == hwnd
     except Exception:
         return False
+
+class VisualDesktopAuthority(DesktopAuthority):
+    """Task consent for screenshot-driven input, independent of UI Automation.
+
+    The model locates controls in the latest screenshot. Windows accessibility
+    trees and focus identities can change when an approval window closes, even
+    when the visual target remains unchanged.
+    """
+
+    def task_evidence(self, task_id, run_id):
+        if not task_id or not run_id:
+            return None
+        return DesktopEvidence(str(task_id), str(run_id), (), "", "Windows 桌面", None, True)
+
+    def inspect_session(self, cmd, mapper, task_id, run_id, *, diagnostics=None):
+        def reject(reason):
+            if diagnostics is not None:
+                diagnostics.append(reason)
+            return None
+
+        kind = _normalize_kind(cmd)
+        if not task_id or not run_id or kind not in {"click", "move", "drag", "scroll", "type", "key"}:
+            return reject("动作类型不受支持或缺少任务身份")
+        args = getattr(cmd, "args", {}) or {}
+        if _SENSITIVE_RE.search(_command_text(cmd)):
+            return reject("动作包含敏感操作信息")
+        if kind == "type" and any(ord(c) < 32 for c in str(args.get("text") or "")):
+            return reject("输入包含控制字符")
+        if kind == "key" and str(args.get("keys") or "").lower().strip() not in {
+                "enter", "tab", "esc", "escape", "up", "down", "left", "right",
+                "home", "end", "pageup", "pagedown", "ctrl+l", "ctrl+tab",
+                "alt+tab", "win", "ctrl+a", "ctrl+c", "ctrl+v", "space",
+                "backspace", "f5"}:
+            return reject("按键组合不在允许范围内")
+        snapshot = (kind,)
+        return DesktopEvidence(str(task_id), str(run_id), (), "", "Windows 桌面", snapshot, True)
+
+    def verify(self, grant, evidence, cmd, mapper):
+        if not grant or not evidence:
+            return False
+        fresh = self.inspect_session(cmd, mapper, evidence.task_id, evidence.run_id)
+        return bool(fresh and self.task_grant(evidence.task_id, evidence.run_id) == grant)
+
+    def record_dispatch(self, evidence, cmd, succeeded):
+        # Visual actions do not depend on Windows control identities.
+        return None

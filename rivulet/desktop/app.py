@@ -80,7 +80,9 @@ class DesktopApp:
             import json
             if self._state_file.exists():
                 saved = json.loads(self._state_file.read_text(encoding="utf-8"))
-                if saved.get("theme") in ("dark", "light"):
+                # Older releases could persist the initial dark theme without
+                # an explicit choice. Start those installations in light mode.
+                if saved.get("theme_preferences_version") == 1 and saved.get("theme") in ("dark", "light"):
                     self.theme = saved["theme"]
                 if isinstance(saved.get("always_on_top"), bool):
                     self._always_on_top = saved["always_on_top"]
@@ -394,7 +396,7 @@ class DesktopApp:
         self._daemon_connector = connector
         self._daemon_client = self._daemon_client or connector.connect()
         status = self._daemon_client.status()
-        if (status.get("desktop_cua_protocol") in (5, 6) and status.get("state") == "idle"
+        if (status.get("desktop_cua_protocol") in (5, 6, 7, 8) and status.get("state") == "idle"
                 and not status.get("busy") and not status.get("queue")):
             result = connector.shutdown(self._daemon_client)
             if result.get("completed"):
@@ -483,6 +485,9 @@ class DesktopApp:
             theme=self.theme, state_file=self._state_file,
             always_on_top=self._always_on_top,
         )
+        from rivulet.desktop.windows.agent_bubble import AgentBubble
+        self._agent_bubble = AgentBubble(self.theme)
+        self._bubble_task = ""
         self._workbench = Workbench(theme=self.theme)
         from rivulet.desktop.chat import ChatStore
         from rivulet.desktop.chat import ChatService
@@ -583,6 +588,40 @@ class DesktopApp:
     def _on_view_event(self, ev):
         # 真实业务事件 → 七态流体角色映射；未验证/停止不伪造完成
         t = ev.type
+        bubble = getattr(self, "_agent_bubble", None)
+        if bubble is not None and ev.task_id:
+            from rivulet.desktop.windows.agent_bubble import execution_status
+            if t in ("task.queued", "task.submitted", "task.started"):
+                if self._bubble_task != ev.task_id:
+                    self._bubble_problem = ""
+                self._bubble_task = ev.task_id
+                self._bubble_observation = ""
+                bubble.show_status(self._ambient, "正在观察屏幕…")
+            elif ev.task_id == self._bubble_task:
+                if t == "say":
+                    self._bubble_observation = ev.payload.get("text", "")
+                    bubble.show_status(self._ambient, self._bubble_observation)
+                elif t in ("state", "action", "action.result"):
+                    label = execution_status(t, ev.payload)
+                    if label:
+                        if t == "action.result" and not ev.payload.get("ok"):
+                            self._bubble_problem = label
+                        elif t == "action.result" and ev.payload.get("ok"):
+                            self._bubble_problem = ""
+                        observation = getattr(self, "_bubble_observation", "") if t == "action" else ""
+                        bubble.show_status(self._ambient, f"{observation} · {label}" if observation else label)
+                        if t == "action":
+                            self._bubble_observation = ""
+                elif t in ("task.done", "task.error", "task.stopped", "task.unverified"):
+                    status = ev.payload.get("status")
+                    if t == "task.done" and status == "completed":
+                        message = "任务已完成"
+                    elif t == "task.stopped":
+                        message = "任务已停止"
+                    else:
+                        message = getattr(self, "_bubble_problem", "") or "任务尚未完成，请查看对话详情"
+                    bubble.show_status(self._ambient, message, duration_ms=8000)
+                    self._bubble_task = ""
         state = None
         status_label = ""
         if t in ("task.queued", "task.submitted", "task.started"):
@@ -600,7 +639,12 @@ class DesktopApp:
             # 此处不再于弹窗结束后重入 approval，避免审批完成残留橙色状态。
             state = "approval"
         elif t == "task.done":
-            state = "error" if ev.payload.get("status") == "error" else "completed"
+            status = ev.payload.get("status")
+            state = ("error" if status == "error" else
+                     "idle" if status in ("incomplete", "unverified", "max_steps", "stopped")
+                     else "completed")
+            if state == "idle":
+                status_label = "任务未完成"
         elif t == "task.unverified":
             state, status_label = "idle", "未验证"
         elif t == "task.stopped":
@@ -1203,6 +1247,8 @@ class DesktopApp:
 
     def _set_theme(self, theme: str):
         self.theme = theme
+        if getattr(self, "_agent_bubble", None):
+            self._agent_bubble.set_theme(theme)
         if self._qapp:
             self._qapp.setStyleSheet(build_qss(theme))
         if self._ambient:
@@ -1242,7 +1288,7 @@ class DesktopApp:
                     data = json.loads(self._state_file.read_text(encoding="utf-8"))
                 except Exception:
                     data = {}
-            data.update({"theme": self.theme, "always_on_top": self._always_on_top,
+            data.update({"theme": self.theme, "theme_preferences_version": 1, "always_on_top": self._always_on_top,
                          "hotkey": self._hotkey_combo})
             self._state_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         except OSError:

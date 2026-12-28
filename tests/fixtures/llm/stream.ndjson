@@ -1,0 +1,5 @@
+{"type":"token","delta":"click 32"}
+{"type":"token","delta":"0 240\n"}
+{"type":"token","delta":"type \"hello\"\n"}
+{"type":"token","delta":"done \"演示完成\"\n"}
+{"type":"stop_reason","value":"stop"}

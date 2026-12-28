@@ -1,0 +1,12 @@
+identity:
+  name: sub-analyzer
+  description: 子工作流：单 LLM 节点分析器（测试用）
+
+workflow:
+  start: sub_llm
+  nodes:
+    - id: sub_llm
+      type: llm
+      prompt: "你是子分析器。根据输入输出 JSON：{\"summary\": <一句话结论>}"
+      output_schema:
+        summary: ""

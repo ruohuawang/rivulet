@@ -1,0 +1,15 @@
+# OAF 独立部署包示例配置（oaf/cli_lite.py、oaf/core_lite.py 会读取同目录
+# config.yaml 或当前目录 config.yaml；真实配置请勿提交到仓库）。
+default: "default"
+
+llm:
+  default_model: "deepseek"
+  models:
+    deepseek:
+      base_url: "https://api.deepseek.com"
+      api_key: ""
+      model: "deepseek-chat"
+      temperature: 0.7
+      max_retries: 3
+      retry_delay: 2.0
+      timeout: 120.0

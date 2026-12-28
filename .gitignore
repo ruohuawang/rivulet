@@ -1,0 +1,50 @@
+# Local configuration and credentials
+config.yaml
+rivulet/config.yaml
+rivulet/oaf/config.yaml
+.env
+.env.*
+*.pem
+*.key
+*.bak
+
+# Python and build output
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytest-basetemp/
+
+# Local workspace and runtime data
+rivulet-workspace/
+output/
+history/
+plan/
+memory/
+working_memory/
+goals/
+undo/
+input/
+tmp/
+screenshots/
+*.lnk
+
+# Frontend dependencies
+canvas/node_modules/
+canvas/.pnpm-store/
+node_modules/
+
+# Editor files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+.build-visual/
+release-*/

@@ -1,0 +1,32 @@
+{
+  "bomFormat": "custom",
+  "version": "3.4.0",
+  "components": [
+    {
+      "name": "react",
+      "version": "19"
+    },
+    {
+      "name": "react-dom",
+      "version": "19"
+    },
+    {
+      "name": "@xyflow/react",
+      "version": "12"
+    },
+    {
+      "name": "zod",
+      "version": "4"
+    },
+    {
+      "name": "vite",
+      "version": "7",
+      "scope": "build-only"
+    },
+    {
+      "name": "typescript",
+      "version": "5",
+      "scope": "build-only"
+    }
+  ]
+}

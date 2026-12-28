@@ -1,0 +1,119 @@
+{
+  "read": {
+    "description": "读取文件内容（结果可能被截断：默认最大 50000 字符、行数限制由配置控制）",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "description": "文件路径" }
+      },
+      "required": ["path"]
+    }
+  },
+  "write": {
+    "description": "写入/覆盖文件（严禁删除文件，内容大小限制由配置控制，默认 1MB）",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "description": "文件路径" },
+        "content": { "type": "string", "description": "写入内容" }
+      },
+      "required": ["path", "content"]
+    }
+  },
+  "edit": {
+    "description": "按行号或正则修改文本（不可删除整个文件）。提供 old+new 做文本替换，或 line_start+line_end 做行级删除/替换。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "description": "文件路径" },
+        "old": { "type": "string", "description": "被替换的文本" },
+        "new": { "type": "string", "description": "替换后的文本" },
+        "line_start": { "type": "integer", "description": "起始行号（从1开始）" },
+        "line_end": { "type": "integer", "description": "结束行号" },
+        "replace_all": { "type": "boolean", "description": "是否替换所有匹配（默认只替换首次）" }
+      },
+      "required": ["path"]
+    }
+  },
+  "grep": {
+    "description": "在文件中搜索文本模式（结果条数限制由配置控制，默认最多 100 条）",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pattern": { "type": "string", "description": "搜索正则表达式" },
+        "path": { "type": "string", "description": "搜索路径（默认当前目录）" }
+      },
+      "required": ["pattern"]
+    }
+  },
+  "cmd": {
+    "description": "执行命令。三种模式：shell(运行shell/python命令)、spawn(创建子智能体处理子任务)、ask(向用户提问)。输出长度限制由配置控制，默认 50000 字符。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["shell", "spawn", "ask"], "description": "模式" },
+        "command": { "type": "string", "description": "shell模式：要执行的命令" },
+        "timeout": { "type": "integer", "description": "shell模式：超时秒数（0=用默认 120s，可配置 tools.cmd.timeout；长任务建议显式传大值或 background:true）" },
+        "background": { "type": "boolean", "description": "shell模式：后台运行不等待" },
+        "task": { "type": "string", "description": "spawn模式：子任务描述" },
+        "context": { "type": "string", "description": "spawn/ask模式：背景信息" },
+        "output_format": { "type": "string", "description": "spawn模式：输出格式" },
+        "schema": { "type": "string", "description": "spawn模式：JSON schema 契约，强制子智能体返回结构化数据" },
+        "model": { "type": "string", "description": "spawn模式：指定内网模型代号（模型分层路由）" },
+        "question": { "type": "string", "description": "ask模式：问题" },
+        "options": { "type": "array", "items": { "type": "object", "properties": { "label": {"type":"string"}, "description":{"type":"string"} }, "required":["label"] }, "description": "ask模式：建议选项（最多3个）" }
+      },
+      "required": ["mode"]
+    }
+  },
+  "browser_navigate": {
+    "description": "在已授权的受控浏览器会话中导航到精确 origin 范围内的 http(s) URL。返回真实页面 URL/origin 与执行结果 JSON。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "description": "目标 http(s) URL（origin 必须在任务授权范围内）" }
+      },
+      "required": ["url"]
+    }
+  },
+  "browser_read": {
+    "description": "读取受控浏览器当前页面的真实 DOM 文本摘要、标题、URL 与 origin。",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  "browser_scroll": {
+    "description": "在受控浏览器当前页面滚动视口（dy 纵向像素，dx 横向像素）。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "dy": { "type": "integer", "description": "纵向滚动像素（默认 0，正数向下）" },
+        "dx": { "type": "integer", "description": "横向滚动像素（默认 0）" }
+      },
+      "required": []
+    }
+  },
+  "browser_click": {
+    "description": "点击受控浏览器当前页面中匹配 CSS selector 的普通元素（敏感/跨域副作用需独立确认）。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "selector": { "type": "string", "description": "目标元素的 CSS 选择器" }
+      },
+      "required": ["selector"]
+    }
+  },
+  "browser_fill": {
+    "description": "向受控浏览器当前页面中匹配 CSS selector 的普通文本输入框填写文本（不用于密码/敏感字段）。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "selector": { "type": "string", "description": "输入框的 CSS 选择器" },
+        "text": { "type": "string", "description": "要填入的文本内容" }
+      },
+      "required": ["selector", "text"]
+    }
+  }
+}

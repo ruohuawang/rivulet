@@ -1,0 +1,40 @@
+/* React Flow surfaces inherit the generated shared design tokens. */
+.react-flow__minimap {
+  background: var(--rivulet-surface) !important;
+  border: 1px solid var(--rivulet-border);
+  border-radius: 8px;
+}
+.react-flow__controls {
+  background: var(--rivulet-surface) !important;
+  border: 1px solid var(--rivulet-border);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.react-flow__controls-button {
+  background: var(--rivulet-surface) !important;
+  border-bottom: 1px solid var(--rivulet-border) !important;
+  color: var(--rivulet-text-primary) !important;
+  fill: var(--rivulet-text-primary) !important;
+}
+.react-flow__controls-button:hover { background: var(--rivulet-surface-hover) !important; }
+.react-flow__controls-button svg { fill: var(--rivulet-text-primary) !important; }
+.react-flow__edge-textbg { fill: var(--rivulet-surface); }
+.react-flow__edge-text { fill: var(--rivulet-text-muted); font-size: 11px; }
+
+.canvas-node-content { display: grid; gap: 8px; text-align: left; }
+.canvas-node-content strong { font-size: 14px; font-weight: 600; }
+.canvas-node-content span { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--rivulet-text-secondary); }
+.canvas-node-content i { width: 8px; height: 8px; border-radius: 50%; }
+.react-flow__node-default.selected { outline: 2px solid var(--rivulet-focus-ring); outline-offset: 2px; }
+.canvas-header button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--rivulet-text-primary);
+  background: var(--rivulet-surface);
+  border: 1px solid var(--rivulet-decorative-border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.canvas-header button:hover { background: var(--rivulet-surface-hover); }
+.canvas-header button:focus-visible { outline: 2px solid var(--rivulet-focus-ring); outline-offset: 2px; }

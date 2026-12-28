@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rivulet-agent"
+version = "0.4.22"
+description = "Rivulet — persistent realtime intelligence: dual-mode agent (CLI + Stream CUA) with a desktop robot. Prototype: gpa (General Purpose Agent) by wangruohua."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "wangruohua" }]
+keywords = ["agent", "computer-use", "gui-agent", "realtime", "streaming", "llm", "desktop-pet", "automation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Desktop Environment",
+]
+# 注意：PyPI 上 rivulet 已被一个无关项目占用，发行名使用 rivulet-agent；
+# 导入名 rivulet、命令行 rivulet 保持不变。
+dependencies = [
+    "pyyaml>=6.0",
+    "requests>=2.28",
+    "pillow>=10.0",
+    "rich>=13.0",
+    "textual>=0.80",
+]
+
+[project.optional-dependencies]
+# 真实桌面操作（Stream CUA 执行器 + vision 17 工具）所需
+vision = ["pyautogui>=0.9.54", "pyperclip>=1.8", "comtypes>=1.4.8; platform_system == 'Windows'"]
+browser = ["playwright>=1.40"]
+# Organic Flow Qt 桌面界面（PySide6，LGPLv3 / 商业许可；默认桌面角色依赖）
+desktop = ["PySide6>=6.7,<7"]
+# V3.4：可选 React Flow 画布静态资源包（主包不含 JS 资源）
+canvas = ["rivulet-canvas>=3.4,<4"]
+all = ["pyautogui>=0.9.54", "pyperclip>=1.8", "PySide6>=6.7,<7",
+       "comtypes>=1.4.8; platform_system == 'Windows'", "playwright>=1.40"]
+
+[project.scripts]
+rivulet = "rivulet.entry:main"
+
+[project.gui-scripts]
+# Windows 下生成无控制台窗口的 rivulet-desktop.exe（Organic Flow Qt AmbientWindow 默认入口）
+rivulet-desktop = "rivulet.desktop.app:main"
+
+[tool.setuptools.packages.find]
+include = ["rivulet*"]
+
+[tool.setuptools.package-data]
+rivulet = [
+    "tools.json",
+    "oaf_schema.yaml",
+    "config.example.yaml",
+    "desktop/assets/*",
+    "oaf/*.yaml",
+    # L14/G03：应用内合法字体与许可、运行时图标随包发布
+    "assets/fonts/*.ttc",
+    "assets/fonts/*.otf",
+    "assets/fonts/*.ttf",
+    "assets/fonts/OFL-1.1.txt",
+]
+# canvas 静态资源随独立 distribution rivulet-canvas 发布；核心包不打包 JS 资源

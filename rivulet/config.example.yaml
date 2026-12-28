@@ -1,0 +1,133 @@
+# Rivulet 配置模板（首次运行 `rivulet init` 或任意命令时会复制到用户配置目录）
+#
+# 用户配置路径：
+#   Windows  %APPDATA%\rivulet\config.yaml
+#   macOS    ~/Library/Application Support/rivulet/config.yaml
+#   Linux    $XDG_CONFIG_HOME/rivulet/config.yaml 或 ~/.config/rivulet/config.yaml
+# 可用 RIVULET_CONFIG 环境变量指定其它路径。
+#
+# 环境变量（优先级最高，设置后强制走 default 区并使用代号 env）：
+#   RIVULET_API_KEY / RIVULET_BASE_URL / RIVULET_MODEL
+#   （也兼容 OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL）
+#
+# 修改配置：
+#   rivulet init                      交互式写入 API Key
+#   rivulet config set <key> <value>  改任意字段，如 rivulet config set llm.models.deepseek.api_key sk-xxx
+#   rivulet config show               查看（密钥脱敏）
+#   rivulet doctor                    自检
+
+# ── 模型区 ─────────────────────────────────────────────────────────────
+# llm.mode  = 当前激活模型区 "default"（默认/公网 API）| "inner"（可选，自建/内网网关）；旧值 "outer" 兼容为 "default"
+# llm.model = 当前激活模型代号（须存在于激活区的 models 中）
+llm:
+  mode: "default"
+  model: "deepseek"
+  models:
+    deepseek:
+      base_url: "https://api.deepseek.com"
+      api_key: ""                 # 在这里填你的 Key，或运行 rivulet init
+      model: "deepseek-chat"
+      temperature: 1
+      max_retries: 3
+      retry_delay: 2.0
+      timeout: 120.0
+    openai:
+      base_url: "https://api.openai.com/v1"
+      api_key: ""
+      model: "gpt-4o"
+      temperature: 0.7
+      max_retries: 3
+      retry_delay: 2.0
+      timeout: 120.0
+    # 任何 OpenAI 兼容端点（通义、智谱、Moonshot、本地 vLLM/Ollama 等）照此格式添加即可。
+  # 可选：自建/内网网关区（llm.mode: inner 时启用）。字段：api_base / model_name /
+  # api-key / token / headers / verify_ssl / timeout / temperature。
+  # llm-inner:
+  #   default_model: "local"
+  #   models:
+  #     local:
+  #       api_base: "http://127.0.0.1:8000/v1/chat/completions"
+  #       model_name: "local-model"
+  #       api-key: ""
+  #       timeout: 300
+  #       temperature: 1
+  #       verify_ssl: false
+
+# 可选：共享家目录（多工作区数据软链直通），留空 "" 表示不启用。
+home_path: ""
+
+agent:
+  max_turns: 100
+  compact_ratio: 0.8
+
+tools:
+  read:
+    max_tokens: 10000
+  write:
+    max_tokens: 10000
+    approval: false  # true=每次写文件需要用户确认
+  edit:
+    max_tokens: 50000
+    approval: false  # true=每次编辑需要用户确认
+  grep:
+    max_results: 100
+  cmd:
+    max_tokens: 50000
+    timeout: 120  # 命令默认超时秒数（子进程挂起时防止锁死 AgentLoop）
+    approval: false  # true=每次执行命令需要用户确认
+
+# ── vision 可选模块（pip install "rivulet-agent[vision]"）：电脑视觉操作 ──
+# 坐标协议 v2：view 生成"模型帧"（全屏等比缩小到 max_image_size 宽 /
+# zoom 区域放大到该宽），click/move/drag/scroll 的 x/y 均基于最近一次
+# view 帧坐标，工具层自动换算回物理像素（物理 = 区域左 + 帧坐标 × 比例）。
+vision:
+  enabled: false         # true=启动时自动注册桌面工具（17 个：截图/查看/点击/输入/窗口/剪贴板/验证/状态）
+  screenshots_dir: ""    # 截图落盘目录，留空 = <工作区>/screenshots/（文件名时间戳）
+  max_image_size: 1280   # view 模型帧宽度像素：全屏帧等比缩小、zoom 区域放大到该宽度
+  jpeg_quality: 85       # 发送给模型的 JPEG 质量
+  auto_screenshot: true  # 动作(click/type/press/scroll/drag/move)后自动截图回填视觉闭环（消耗 token，可关）
+  auto_shot_delay: 0.35  # 动作后自动截图前的等待秒数（等界面渲染稳定）
+  action_debounce: 0.12  # 批量动作间最小间隔秒数（防抖动；120ms 参考 OpenAI computer_call）
+  cursor_ring: true      # 动作前在目标位置显示高亮圆环（agent 光标可视化，仅 Windows）
+  confirmations: false   # true=敏感动作（关窗/删除/超长输入等）执行前向用户确认
+  sensitive_keys: "alt+f4,ctrl+w,win+d,ctrl+alt+del"
+  sensitive_text_len: 300
+
+# ── Stream CUA 模式（rivulet stream / 桌面机器人 stream 后端）───────────
+# 实时屏幕流 + 流式动作 DSL + 快慢双循环，详见 README.md 第 4 章。
+stream:
+  max_edge: 1280            # 模型帧长边像素（截图下采样上限）
+  jpeg_quality: 60          # 模型帧 JPEG 质量
+  max_steps: 24             # 单任务最大快循环步数
+  fast_burst_steps: 8       # 连续快跑步数上限，达到后进入慢思考反思
+  reflect: true             # 是否启用慢思考验证（done/burst/循环时触发）
+  reflect_max_rounds: 2     # 单任务最多反思轮数
+  settle_s: 0.35            # GUI 动作后等待界面稳定的秒数
+  action_delay_s: 0.12      # 动作间最小间隔（防抖）
+  coord_space: pixel        # 坐标空间：pixel（帧像素）| norm1000（0~1000 归一化）
+  max_tokens: 768           # 快循环单次输出上限（动作行很短）
+  watch_interval_s: 0.8     # 后台屏幕观察线程采样间隔
+  watch_diff_threshold: 0.03  # 视觉差分阈值（超过发 watch.change）
+  proactive_watch: false    # true=观察线程检测到变化且设置了 watch_goal 时自动提交任务
+  save_frames: true         # 屏幕帧是否落盘（<工作区>/screenshots/stream/）
+  frames_dir: ""            # 帧落盘目录，留空=默认
+  overlay_ring: true        # 动作前在目标位置显示高亮圆环（Windows）
+  dry_run: false            # true=只记录动作不执行
+  mock: false               # true=MockStreamLLM + DryRun（离线演示/自测）
+  auto_watch: true          # 是否启动后台观察线程
+  server:
+    host: auto              # auto/localhost/127.0.0.1（回环，跨机器通用）
+    port: auto              # auto/0=跟随系统分配空闲端口；也可写固定端口如 8790
+    auto_port: true         # 首选端口被占用时自动改用系统空闲端口（--port 显式指定时不回退）
+    # auth_token: ""        # 留空=每次启动随机生成令牌；也可设固定令牌或环境变量 RIVULET_STREAM_TOKEN
+
+# ── 电子桌宠（rivulet desktop，特色功能）───────────────────────────────
+desktop:
+  scale: 1.0              # 用户倍率 1.0~2.0，叠加在系统 DPI 之上（DPI 已自动适配，嫌小再调大）
+  mode: "auto"              # auto（关键词路由）| cli | stream
+  dry_run: false
+  # Organic Flow Qt 桌面入口默认开启（PySide6；旧 Tk 卡通桌宠已废弃，不再默认回落）
+  # 需安装桌面依赖：pip install -e ".[desktop]"
+  qt: true
+  always_on_top: true
+  hotkey: "ctrl+space"      # 全局唤起快捷键；冲突时提示并允许改绑

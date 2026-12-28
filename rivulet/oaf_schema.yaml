@@ -1,0 +1,604 @@
+# ═══════════════════════════════════════════════════════════════════
+# OAF Schema v6 — Open Agent Format 语法权威定义
+#
+# 对照实现: gpa/oaf/core_lite.py (Automaton 运行时迭代器内核)
+# 命令行入口: gpa/oaf/cli_lite.py（部署包安装后以包名 {NAME} 唤起）
+#
+# ★ 核心约束 ★
+#   本 schema 中描述的每一个功能都必须在 core_lite.py 上真实可运行:
+#       cd gpa/oaf && python cli_lite.py --oaf <file> --no-llm   # 纯图执行验证
+#       cd gpa/oaf && python cli_lite.py --oaf <file> --query "..."
+#       部署后直接: {NAME} --no-llm --query "..."（自动查找 xxx_oaf.yaml）
+#   nl2agent 生成的 YAML、手写 OAF 文件均以此文件为准。
+#
+# ★ 执行哲学（v6 核心）★
+#   图定义边界，Agent 自主选择深度:
+#   - 图约束: 步骤边界、依赖关系、数据流、分支路由（引擎保证，不可漂移）
+#   - Agent 自主: 每步执行深度（一步或多步 interleaved thinking）、工具调用序列
+#   - 默认策略 step_mode: agent — 所有 llm 节点由 agent 循环执行（可深可浅），
+#     简单任务第一轮自然收敛（与单发等价），复杂任务自主多轮
+#   - 确定性节点类型（tool/for_each/while/parallel/reduce/validate/retrieval/
+#     subflow/router）天然豁免，不受执行策略影响
+#   - 未注入 agent_dispatch 时 llm 节点无感知降级为单发（向后兼容）
+#
+# 版本历史:
+#   v1 原始版 — 仅 6 种节点
+#   v2 差距分析4 — 与 nl2agent.md 出现 3 处不一致 (parallel/reduce/validate 缺失)
+#   v3 本版 — 全量对齐 core_lite.py 实际实现 (10 种节点 + 全字段)
+#   v4 本版 — agent loop 模式 (workflow.loop) + session 块 + whl 部署（以 {NAME} 命令唤起）
+#   v5 本版 — 新增 agent 节点（第 11 种，图内目标驱动 react 循环）:
+#       引擎只负责契约组装（系统提示/工具白名单/工具目录/调度器注入），
+#       循环执行由外部注入的 agent_dispatch 提供（cli_lite 默认 openai tools 执行器），
+#       亦可注入 gpa.core.Agent 等更强大的执行器（未注入 → 节点报错）。
+#   v6 本版 — 执行策略标准化（execution 块 + node.depth）:
+#       llm 节点默认由 agent 循环执行（step_mode: agent，对所有 schema 通用，
+#       非个体设计）；确定性节点豁免；depth: 1 显式降级单发；
+#       循环过程事件化（node_agent_think/node_tool_call/node_agent_end）；
+#       max_turns 缺省统一为 execution.step_budget（默认 30）。
+# ═══════════════════════════════════════════════════════════════════
+
+oaf_version: "3.0"
+description: >
+  OAF (Open Agent Format) 声明式 Agent 工作流语法规范。
+  本文件是语法参考与生成约束，Automaton 运行时本身不解析本文件
+  （运行时仅读取用户提供的 OAF YAML 文件）。
+
+# ═══════════════════════════════════════════════════════════════════
+# 一、顶层结构
+# 兼容两种顶层格式（core_lite.py:from_yaml 与 serve 均支持）:
+#   A. workflow 嵌套格式: {identity, tools, ..., workflow: {start, nodes, edges}}
+#   B. 顶层展开格式:      {identity, tools, ..., start, nodes, edges}
+# 判定逻辑: workflow = oaf.get("workflow", oaf)  (core_lite.py:990, 1223)
+# ═══════════════════════════════════════════════════════════════════
+top_level:
+  identity:                 # 可选 | Agent 身份声明
+    name: string
+    description: string
+    system_prompt: string   # 生效 | 全局系统提示词：所有 LLM 类节点（llm/router）
+                            #   未声明 system 时的兜底；节点 system 优先于它
+                            #   支持 external:./path.md 读取外部文件
+
+  memory:                   # 可选 | 记忆层声明（元信息，运行时不校验）
+    layers:
+      - type: goal|plan|working_memory|memory
+        path: string
+        template: string
+
+  goals:                    # 可选 | 初始目标声明（元信息，运行时不校验）
+    auto_load: bool
+    initial:
+      - title: string
+        priority: P0|P1|P2|P3
+        is_done: bool
+        description: string
+
+  tools:                    # 可选 | 工具注册表
+    # 列表项: {name: string, description: string, parameters: {...}}
+    # 作用一: 作为工具目录传入 normalized DAG 的 tools 字段
+    #   (core_lite.py:289 workflow.get("tools", []))，供外部 tool_dispatch 使用
+    # 作用二: agent 节点的工具定义源 — 转 openai tools 格式后
+    #   由 agent_dispatch 执行器交给 LLM 自主选择调用（agent.tools 白名单过滤）
+    - name: string
+      description: string
+      parameters: {}        # JSON Schema
+
+  retrieval:                # 可选 | 检索源声明（元信息）
+    # 由 retrieval_dispatch 后端解析，引擎仅透传 source 名
+    sources:
+      - name: string        # 如 knowledge_base，对应 retrieval 节点的 source
+        type: vector_store|knowledge_base|web_search
+        config: {}
+
+  workflow:                 # ★ 核心 ★ | 工作流图（详见 二~六 节）
+    stream: bool            # 可选 | 默认 false。true 时 run() 流式输出 LLM token
+    loop: bool              # 可选 | 外层多轮会话模式，默认 false（★ 区别于 agent 节点 ★）
+                            #   语义: 每轮从 start 节点完整重跑全图，用户输入注入 $.__input__
+                            #   true → cli_lite 进入交互式多轮循环，自动启用:
+                            #     1. 跨会话记忆（LiteMemory → memory.json，/remember 维护）
+                            #     2. 会话压缩（SessionContext compact，超阈值自动摘要）
+                            #   cli_lite 无 --query / --serve 时也默认进入对话模式
+                            #   ⚠ workflow.loop ≠ agent 执行策略: 前者是图外层的多轮会话
+                            #     （每轮重跑整图），后者是图内每步执行的深度策略
+    execution:              # 可选 | 执行策略（★ v6 ★ 图定义边界，Agent 自主选择深度）
+                            #   缺省值即正确，可不声明
+      step_mode: agent      #   可选 | llm 节点默认执行模式: agent（默认）| shallow
+                            #     agent  → llm 节点由 agent 循环执行（可深可浅:
+                            #       简单任务一轮收敛，复杂任务多轮思考-工具调用）
+                            #     shallow → llm 节点默认单发（节点 depth: agent 可开启）
+      step_budget: 30       #   可选 | 单步 react 循环最大轮次（成本刹车，默认 30）
+      tools: []             #   可选 | 步骤级默认工具白名单（llm 节点循环时的工具源）
+                            #     未声明 tools（节点级+顶层）→ 循环内禁用工具（纯思考）
+    start: string           # 必填(推荐) | 起始节点 ID。缺省时取首个无入边的节点
+    nodes: [ ]              # 必填 | 节点定义列表（详见 三、节点类型）
+    edges: [ ]              # 可选 | 顶层边定义列表（详见 四、边定义）
+
+  serve:                    # 可选 | REST API 服务声明（文档性）
+    # 实际启动方式: {NAME} --oaf <file> --serve  （或 cd gpa/oaf && python cli_lite.py --oaf <file> --serve）
+    # 本段不驱动行为，仅记录配置意图
+    enabled: bool
+    host: string            # 默认 127.0.0.1
+    port: int               # 默认 8888
+
+  observability:            # 可选 | 可观测性声明（文档性）
+    # 实际启用方式: --trace 标志 / on_event 回调
+    # 本段不驱动行为，仅记录配置意图
+    tracing: bool
+    output: string          # 追踪日志输出路径（需自行实现写入）
+    events:                 # 可订阅事件类型（详见 七-2）
+      - node_start
+      - node_end
+      - node_error
+      - node_skip
+      - node_token
+
+  session:                  # 可选 | agent loop 会话配置（workflow.loop: true 时生效）
+    # 由 cli_lite 读取并传给 core_lite.run_loop；自动启用: 跨会话记忆 + 上下文压缩
+    memory_path: string     # 可选 | 记忆文件路径，默认 "memory.json"（位于 CWD）
+    compact_ratio: float    # 可选 | 历史压缩阈值，默认 0.8（达到 80% 触发 compact）
+    context_len: int        # 可选 | 上下文长度阈值（token 计数），默认 32000
+
+# ═══════════════════════════════════════════════════════════════════
+# 二、两种图描述格式（normalize_workflow, core_lite.py:235-290）
+#
+# ★ 引擎真实行为（重要）★
+#   1. 节点的 next / routes 无条件提取为边（core_lite.py:250-263）
+#   2. 顶层 edges 仅在“无 start 键 且 无任何节点含 next/routes”时读取
+#      （即顶层 edges 是“节点内嵌边”的兑底模式, core_lite.py:265-272）
+#   3. 起始节点缺省时自动取“首个无入边的节点”（core_lite.py:275-282）
+#   4. router 节点的 routes 必然被提取为边 → router 只能在格式A声明路径
+# ═══════════════════════════════════════════════════════════════════
+graph_formats:
+  # 判定: 存在顶层 start 键，或任一节点含 next/routes 字段 → 格式A
+  format_A_oaf_skill:       # 节点内嵌边（现有示例 pipeline.yaml 即此格式）
+    trigger: 顶层有 start，或节点有 next / routes
+    node: |
+      - id: string
+        type: llm|tool|router|...
+        next: string              # 可选 | 指向下一节点 ID → 生成边
+        edge_transform: string    # 可选 | 该边上的数据变换（仅 next 生效）
+        routes:                   # 可选 | 条件路由表（router 必备）
+          - to: string
+            when: string          # 可选 | 路由条件（详见 五-2）
+    note: >
+      format_A 中的 next/routes 会被展开为边:
+      next  → {from, to, condition:"", transform: edge_transform}
+      routes→ {from, to, condition: when, transform:""}
+      ⚠ 只要进入格式A，顶层 edges 将被完全忽略（即便同时声明）
+
+  format_B_top_edges:       # 顶层 edges 列表（兑底模式）
+    trigger: 无顶层 start 且所有节点均无 next/routes（仅顶层 edges）
+    constraints:
+      - 绝对不能有顶层 start 键（否则转入格式A，顶层 edges 被忽略）
+      - 除 router 外，任何节点不能含 next / routes
+      - 起始节点自动取首个无入边节点
+    node: |
+      - id: string
+        type: llm|tool|for_each|while|parallel|reduce|validate|retrieval|subflow|agent
+        # 节点仅声明 id/type/参数，不声明任何边
+        # ⚠ router 例外：其 routes 必含 → 无条件提取为边，
+        #   故 router 请在格式A使用（格式B中 router 的路径边会重复声明）
+    edge: |
+      - from: string
+        to: string
+        condition: string        # 可选 | 边条件（详见 五）
+        transform: string        # 可选 | 边数据变换（详见 六）
+
+# ═══════════════════════════════════════════════════════════════════
+# 三、节点类型（11 种，全部在 _NODE_DISPATCH 注册, core_lite.py:1138-1150）
+# 通用行为:
+#   - type 缺省时默认 "llm" (core_lite.py:249)
+#   - 未知类型 → 节点结果 {"error": "未知节点类型: X"}
+#   - 节点输入 = 所有上游输出的拼接 ("\n---\n".join)，起始节点输入 = user_input
+#     (core_lite.py:1096-1097)
+#   - 上游输出为空 → 下游被跳过 (status=skipped)
+#   - 任何节点结果以 {"error"...} 开头 → status=error
+# ★ v6 执行策略（对一切 schema 通用）★
+#   - llm 节点默认由 agent 循环执行（execution.step_mode: agent，默认）:
+#     简单任务第一轮自然收敛（与单发等价，边际成本≈0），复杂任务多轮
+#   - 确定性节点类型天然豁免: tool/for_each/while/parallel/reduce/validate/
+#     retrieval/subflow/router（router 依赖 ROUTE 行语义，永不循环）
+#   - 节点级覆盖: depth: 1（或 single/shallow）强制单发；depth: agent 强制循环
+#   - 未注入 agent_dispatch → llm 节点无感知降级为单发；type: agent 节点报错
+# ═══════════════════════════════════════════════════════════════════
+node_types:
+
+  # ── 1. LLM 调用 ── (core_lite.py:371-425)
+  llm:
+    fields:
+      prompt: string            # 必填 | 提示词。与输入拼接: {prompt}\n\n输入:\n{inp}
+      system: string            # 可选 | 系统提示，默认 "你是工作流节点 [id] 的执行者。"
+      model: string             # 可选 | 指定模型（实现"模型分层"）
+      goal: string              # 可选 | 目标描述（循环执行时注入 system 末尾，驱动循环收敛）
+      depth: agent|auto|deep|1|single|shallow   # 可选 | 执行深度（★ v6 ★）
+                                #   agent/auto/deep → 强制 agent 循环（可深可浅）
+                                #   1/single/shallow → 强制单发（预算敏感/需 ROUTE 语义）
+                                #   缺省 → 跟随 execution.step_mode（默认 agent）
+      max_turns: int            # 可选 | 循环最大轮数，缺省 = execution.step_budget（默认 30）
+      output_schema: {}         # 可选 | JSON 字段校验（键存在性，不校验类型）
+                                #   示例: {findings: array, severity_count: object}
+                                #   输出无法解析 JSON 或缺字段 → 节点报错
+      tools: []                 # 可选 | 循环时工具白名单（顶层 tools 块 name 列表）
+                                #   缺省 = execution.tools；仍无 → 禁用工具（纯思考）
+    behavior: |
+      默认（step_mode: agent）由 agent 循环执行: 契约组装 → agent_dispatch(node, inp)
+      → 结果校验。循环内每轮: LLM 自主决定是否调用工具（tools 白名单内）、
+      何时停止；事件回传 node_agent_think / node_tool_call / node_agent_end。
+      简单任务一轮收敛（与单发等价），复杂任务多轮自适应。
+      单发路径（depth: 1 或 step_mode: shallow）: 调用 ctx.llm(prompt, system, model)，
+      LLM 缺失时输出为空 → 节点返回 None。
+      ⚠ 确定性节点（tool/router/for_each/...）不受本策略影响。
+
+  # ── 2. 工具调用 ── (core_lite.py:428-452)
+  tool:
+    fields:
+      tool: string              # 必填 | 工具名，传给 tool_dispatch(name, args)
+      args: {}                  # 可选 | 参数表。字符串值以 "$" 开头 → 解析 JSONPath
+                                #   示例: {path: "$.file_path"}
+      next: string              # 格式A专用
+    behavior: >
+      调用 ctx.tool_dispatch。无调度器 → {"error": "无工具调度器"}
+
+  # ── 3. 条件路由 ── (core_lite.py:455-504)
+  router:
+    fields:
+      prompt: string            # 可选 | 路由分析提示词
+      system: string            # 可选 | 覆盖默认路由系统提示
+                                #   ⚠ 需保留默认约定：最后一行输出 ROUTE: <路径名>，
+                                #     否则路由判断可能失败（routes 的 when 依赖该输出）
+      routes:                   # 必填 | 路径表，按顺序匹配第一条
+        - to: string            #   目标节点 ID
+          when: string          #   可选 | 条件（详见 五-2）。缺省 → 默认路径
+      next: string              # 格式A兼容：有 routes 时忽略 next
+    behavior: >
+      调用 LLM 判断（系统提示要求最后一行输出 ROUTE: <路径名>）。
+      命中路径写入 __route__{id}，下游队列只放行该路径 (core_lite.py:1152-1154)。
+      若无匹配且无默认路径 → 不产生任何下游。
+
+  # ── 4. 遍历循环 ── (core_lite.py:507-553)
+  for_each:
+    fields:
+      node: [ ]                 # 必填 | 子节点定义列表（每个迭代独立执行）
+      items: string             # 可选 | "$" 开头 → JSONPath 取列表；否则用节点输入
+      as: string                # 可选 | 元素变量名，默认 "item"
+      result_as: string         # 可选 | 收集结果写入 results[result_as]
+      next: string              # 格式A专用
+    behavior: >
+      对每个元素执行子图，子节点输入 = 元素的 JSON。
+      子图内可通过 __for__{id}.{as} 访问当前元素与 index。
+      节点输出为 {"ok", "count", "collected"}
+
+  # ── 5. 条件循环 ── (core_lite.py:556-605)
+  while:
+    fields:
+      node: [ ]                 # 必填 | 子节点定义列表（循环体）
+      condition: string         # 可选 | "$" 开头 → JSONPath；否则按结果槽名取值
+                                #   值为空/"False"/"0" 时终止循环
+      max_iterations: int       # 可选 | 循环上限，默认 20
+                                #   ⚠ 注意: 字段名是 max_iterations（非 max_loops）
+      next: string              # 格式A专用
+    behavior: >
+      迭代执行子图直至条件不成立 / 达到上限 / 输出收敛（重复输出即停止）。
+      节点输出为 {"ok", "iterations", "outputs"}
+
+  # ── 6. 子工作流 ── (core_lite.py:608-653)
+  subflow:
+    fields:
+      oaf_path: string          # 必填 | 外部 OAF YAML 文件路径
+                                #   ⚠ 注意: 字段名是 oaf_path（不支持内联 workflow）
+                                #   ⚠ 注意: 指向的文件必须用“顶层格式”——
+                                #     start/nodes 直接在最外层，不能用 workflow: 包裹
+                                #     （_exec_subflow 不做 workflow 键兼容）
+      next: string              # 格式A专用
+    behavior: >
+      加载外部 YAML，以当前输入为 user_input 递归运行子 Automaton。
+      节点输出为 {"ok": true, "output": <子图终止节点输出>}
+      已验证: 子图事件/追踪会联动（node_start/s1 → node_end/s1）
+
+  # ── 7. 并行扇出 ── (core_lite.py:657-701)
+  parallel:
+    fields:
+      children: [ ]             # 必填 | 子节点定义列表（并发执行，≤20 线程）
+      nodes: [ ]                # 兼容别名 | 与 children 等价
+      next: string              # 格式A专用
+    behavior: >
+      所有子节点并发执行，屏障等待全部完成。
+      结果按子节点声明顺序排列为 {"ok", "total", "failed", "collected"}
+      另写 results[__collected__{id}] = ordered（供 reduce 取用）
+
+  # ── 8. 归约聚合 ── (core_lite.py:704-784)
+  reduce:
+    fields:
+      operations: [ ]           # 必填 | 确定性操作序列（零 token，无 LLM）
+      ops: [ ]                  # 兼容别名 | 与 operations 等价
+      next: string              # 格式A专用
+    operation_ops:              # operations[].op 可取以下值:
+      flatten:                  # 打平嵌套列表
+        key: string             #   (无参数)
+      dedupe:                   # 去重
+        key: string             #   可选 | 按字段去重；缺省按字符串
+      filter:                   # 过滤
+        expr: string            #   如 "impact=='high'" 或 "item.score > 0.5"
+      sort:                     # 排序
+        by: string              #   可选 | 排序字段
+        desc: bool              #   可选 | 降序，默认 false
+      map:                      # 字段提取
+        expr: string            #   如 "item.title"
+      limit:                    # 截断
+        n: int                  #   保留前 n 条，默认 10
+      count:                    # 计数
+        -                       #   输出 [{"count": N}]
+      join:                     # 连接为字符串
+        sep: string             #   分隔符，默认 "\n"
+      group_by:                 # 分组
+        key: string             #   输出 [{"key": K, "items": [...]}]
+    behavior: >
+      输入 = 上游 __collected__{id}（parallel 收集结果）或上游节点结果，解析为列表。
+      依次执行每个 op，节点输出为最终列表的 JSON。
+      ⚠ 输入优先级: 上游节点的实际输出优先；仅当上游输出为空时才
+      回退取 __collected__{id}。因此 fanout-reduce 范式建议在
+      parallel→reduce 的边上加 edge_transform: json_extract:collected
+      （已验证: 该方法可正确归约 parallel 的 collected 列表）
+
+  # ── 9. 验证/审阅 ── (core_lite.py:787-839)
+  validate:
+    fields:
+      validate_type: string     # 可选 | adversarial(对抗式, 默认) | multi(多视角)
+      num_skeptics: int         # 可选 | 对抗模式怀疑者数量，默认 3
+      context: string           # 可选 | 附加背景（追加到审查提示）
+      lenses: {}                # 可选 | multi 模式视角表 {视角名: 审查要求}
+                                #   默认: {correctness, security}
+      require_pass: int         # 可选 | multi 模式通过阈值，默认 2
+      next: string              # 格式A专用
+    behavior: >
+      adversarial 模式: N 位独立怀疑者轮询审查，任一输出 FAILED → 阻断。
+      multi 模式: 各视角 PASS 数 ≥ require_pass 才通过。
+      未通过 → 节点输出 None，写 __blocked__{id}，下游全部阻断 (status=blocked)。
+      通过 → 输出原样透传。
+
+  # ── 10. 向量检索 ── (core_lite.py:844-877)
+  retrieval:
+    fields:
+      query: string             # 可选 | 检索查询。"$" 开头 → JSONPath；缺省用输入
+      source: string            # 可选 | 检索源名称，默认 "default"（对应 retrieval.sources）
+      top_k: int                # 可选 | 返回条数，默认 5
+      next: string              # 格式A专用
+    behavior: >
+      调用 ctx.retrieval_dispatch(query, {top_k, source})。
+      无调度器 → {"ok": false, "error": "无检索调度器"}（不阻断流程）。
+      （该行含 JSON 字面量，块标量避免 YAML 歧义）
+
+  # ── 11. 目标驱动 agent 循环 ── (core_lite.py:1063-1133)
+  agent:
+    fields:
+      prompt: string            # 可选 | 初始任务说明（引擎与输入拼接，同 llm 节点）
+                                #   支持 {{$.path}} 模板引用上游结果
+      system: string            # 可选 | 系统提示。默认: 你是工作流节点 [id] 的执行者，
+                                #   自主推进任务直到完成。
+      goal: string              # 可选 | 目标描述。注入 system 末尾，供执行器驱动循环
+      tools: []                 # 可选 | 工具白名单（顶层 tools 块中的 name 列表）。
+                                #   缺省 = 使用顶层全部工具；空列表 [] = 禁用全部工具（纯思考）
+      max_turns: int            # 可选 | react 循环最大轮数（思考+工具调用算一轮），
+                                #   缺省 = execution.step_budget（默认 30）
+      output_schema: {}         # 可选 | JSON 字段校验（同 llm 节点语义）
+      next: string              # 格式A专用
+    behavior: >
+      目标驱动的 react 循环（思考-工具调用交错）——图内一等节点，与 llm 节点
+      （单发或循环）的区别: agent 节点显式声明目标/工具/深度，语义更强。
+      引擎职责（保持纯净，不实现循环本身）:
+        1. 渲染 prompt（{{$.path}} 模板）与输入拼接
+        2. 组装执行契约: {id, system, prompt, goal, tools, max_turns}
+        3. 注入顶层工具目录（白名单过滤）与工具调度器 → 契约内 _tools_defs/_dispatch
+        4. 调用外部注入的执行器 agent_dispatch(node, inp) → str
+        5. output_schema 校验 + routes 路由（同 llm 节点语义）
+      执行器契约（外部注入，如 cli_lite 默认 openai tools 执行器或 gpa.core.Agent）:
+        agent_dispatch(node, inp) → str
+        node 内含: id/system/prompt(已渲染)/goal/tools/max_turns
+                   _inp/_tools_defs(顶层工具目录)/_dispatch(工具调度器)
+                   _on_event(事件回传: node_agent_think/node_tool_call/node_agent_end)
+      未注入 agent_dispatch → 节点报错 {"error": "未注入 agent_dispatch 调度器"}
+      典型用途: 需求不明确、需自适应多次修改的任务（如风格移植、
+      多步文档编辑、探索式数据分析）——把 A 形态的自由循环装进 B 形态的图。
+      对比: workflow.loop 是图外层多轮会话（每轮重跑整图）；agent 节点在
+      单次图执行内完成整个循环，结果可被下游节点继续消费。
+      ★ v6: 与 llm 节点的深度循环共用同一执行链（契约组装/白名单/事件/校验），
+      差异仅在工具缺省语义（agent=顶层全部，llm=execution.tools 或禁用）。
+
+# ═══════════════════════════════════════════════════════════════════
+# 四、边定义（格式B 顶层 edges）
+# 引擎逐边处理: 上游输出 → transform → 下游输入 (core_lite.py:1069-1072)
+# ═══════════════════════════════════════════════════════════════════
+edges:
+  fields:
+    from: string                # 必填 | 上游节点 ID
+    to: string                  # 必填 | 下游节点 ID
+    condition: string           # 可选 | 边条件（详见 五-1）
+    transform: string           # 可选 | 数据变换（详见 六）
+  validation_behavior: >
+    下游汇聚多个上游时，各输入以 "\n---\n" 拼接。
+    任一边 condition 不满足 → 该下游不执行。
+    上游结果为 None → 下游 skipped。
+  jsonpath_semantics: |
+    "$" 引用的是 results 中的节点输出（键 = 节点 ID）:
+      - "$.节点ID"       → 取该节点完整输出（字符串/JSON 字符串）
+      - "$.节点ID.字段" → 取节点输出的子字段（仅当该输出是 dict 时有效）
+      - 节点输出为 JSON 字符串时，子字段引用返回 ""，
+        此时应改用边 transform: json_extract:字段 提取
+    使用位置: tool.args、retrieval.query、for_each.items、while.condition、router.when
+
+# ═══════════════════════════════════════════════════════════════════
+# 五、路由条件语法
+# ═══════════════════════════════════════════════════════════════════
+route_conditions:
+  # 5-1 边 condition 字段（_evaluate_condition, core_lite.py:85-100）
+  #     判定对象 = 上游节点的输出字符串
+  edge_condition:
+    - '""（缺省）         → 恒真'
+    - "contains:文本      → 输出包含该文本"
+    - "not_contains:文本  → 输出不包含该文本"
+    - "has_error          → 输出含 error（大小写不敏感）"
+    - "no_error           → 输出不含 error"
+
+  # 5-2 router 节点 when 字段（_exec_router, core_lite.py:476-502）
+  #     判定对象 = LLM 路由输出；按顺序取第一条命中的路径
+  router_when:
+    - '""（缺省）         → 默认路径，立即命中'
+    - "$.json_path       → JSONPath 取值，非空且非 False/0 → 命中"
+    - "contains:文本      → LLM 输出包含该文本"
+    - "not_contains:文本  → LLM 输出不包含该文本"
+    - "has_error          → LLM 输出含 error"
+    - "no_error           → LLM 输出不含 error"
+    - "其他任意文本       → LLM 输出包含该文本（子串匹配，忽略大小写）"
+
+  not_supported:
+    - "表达式比较（如 $.quality < 0.7）— 引擎只做 JSONPath 取非空判断，不支持比较运算"
+    - "逻辑组合（and/or/not）"
+
+# ═══════════════════════════════════════════════════════════════════
+# 六、边数据变换（apply_edge_transform, core_lite.py:136-168）
+# transform 值由 "前缀:参数" 或纯动词组成；无效表达式原样透传数据
+# ═══════════════════════════════════════════════════════════════════
+edge_transforms:
+  list:
+    - "json_extract:.a.b   → 解析 JSON 后按点路径取字段"
+    - "prefix:文本          → 在数据前加前缀"
+    - "suffix:文本          → 在数据后加后缀"
+    - "template:{data}     → str.format 模板，占位符为 {data}"
+    - "truncate:N          → 截断前 N 字符，超长补 ..."
+    - "lower               → 转小写"
+    - "upper               → 转大写"
+    - "json_encode         → 序列化为 JSON 字符串"
+    - "concat              → 列表元素以换行连接为字符串（仅 list 生效）"
+  notes:
+    - "⚠ nl2agent.md 中的 uppercase/lowercase/trim/merge/json_stringify 均不存在，以本表为准"
+
+# ═══════════════════════════════════════════════════════════════════
+# 七、运行时行为契约（Automaton 迭代器）
+# ═══════════════════════════════════════════════════════════════════
+runtime:
+
+  # 7-1 StepResult（每次 next() 返回, core_lite.py:59-78）
+  step_result:
+    fields:
+      node_id: string
+      node_type: string
+      status: ok|error|blocked|skipped
+      output: string
+      error: string
+      start_time: float
+      duration: float
+      event: node_start|node_end|node_skip|node_error
+
+  # 7-2 事件（on_event 回调, core_lite.py:__next__）
+  events:
+    node_start: "节点开始 | {node_id, node_type, time}"
+    node_end:   "节点完成 | {node_id, node_type, status, duration, time, error}"
+    node_skip:  "节点跳过 | {node_id, node_type, reason}"
+    node_error: "节点出错 | {node_id, node_type, error}"
+    node_token: "LLM token | {node_id, token}（流式时逐 token 触发）"
+    # v6 循环执行事件（agent 循环过程可见，解决"节点黑盒等待"）
+    node_agent_think: "循环思考 | {node_id, text}（LLM 先思考后调工具时触发，内容为思考摘要）"
+    node_tool_call:  "循环工具 | {node_id, tool, args}（调用工具前触发）"
+    node_agent_end:  "循环结束 | {node_id, turns, truncated}（turns=实际轮数）"
+
+  # 7-3 run() 返回结构 (core_lite.py:1178-1190)
+  run_result:
+    ok: bool
+    output: string            # 终止节点中第一个非空结果
+    results: {}               # 各节点输出（不含 __ 内部键）
+    errors: {}
+    routes: {}
+    blocked: {}
+    steps: int
+    trace: "[{node, type, status, duration}] 执行时序"
+
+  # 7-4 state 属性 — 检查点快照 (core_lite.py:1193-1204)
+  state:
+    - results / errors / routes / blocked
+    - visited / queue / done / step_count
+
+# ═══════════════════════════════════════════════════════════════════
+# 八、REST API 服务（Automaton.serve, core_lite.py:1211-1302）
+# 基于 stdlib http.server，零外部依赖
+# ═══════════════════════════════════════════════════════════════════
+serve_api:
+  startup: "{NAME} --oaf <file> --serve [--host H] [--port P]"
+  endpoints:
+    - "POST /run   body: {\"query\": \"...\", \"stream\": bool} → run() 完整返回"
+    - "GET  /health → {\"status\": \"ok\", \"oaf\": <文件路径>}"
+    - "GET  /schema → {nodes: [{id, type}], edges: [...]}"
+    - "OPTIONS      → CORS 预检（* 通配）"
+  errors:
+    - "400 空 body / JSON 非法"
+    - "404 未知路径"
+    - "500 运行异常"
+
+# ═══════════════════════════════════════════════════════════════════
+# 九、CLI 参数（cli_lite.py main）— 部署包安装后以包名 {NAME} 唤起
+# ═══════════════════════════════════════════════════════════════════
+cli:
+  - "{NAME}                            # 默认唤起对话（自动查找 config + xxx_oaf.yaml）"
+  - "{NAME} --query \"...\"            # 单次执行（带输入）"
+  - "{NAME} --loop                     # 强制多轮会话（workflow.loop: true 时自动开启）"
+  - "{NAME} --serve --port 8888        # REST API 服务"
+  - "{NAME} --oaf FILE --config CFG    # 显式指定 OAF / config 文件"
+  - "--oaf FILE        可选 | OAF YAML 路径（查找顺序: --oaf → config.yaml 的 oaf 字段 → CWD *_oaf.yaml → 包目录 *_oaf.yaml）"
+  - "--config PATH     可选 | config.yaml 路径（顺序: --config → CWD/config.yaml → 包目录/config.yaml）"
+  - "--query TEXT      初始输入；缺省且无 --serve 时进入对话模式（loop）"
+  - "--api-key KEY     覆盖 LLM Key（默认 config.yaml → OPENAI_API_KEY）"
+  - "--model NAME      覆盖 LLM 模型（默认 config.yaml → OPENAI_MODEL）"
+  - "--base-url URL    覆盖 LLM 地址（默认 config.yaml → OPENAI_BASE_URL）"
+  - "--step            逐步骤模式，每步按 Enter 继续"
+  - "--stream          流式输出（LLM token 实时打印）"
+  - "--trace           显示执行时序追踪"
+  - "--serve           以 REST API 服务模式启动"
+  - "--port N / --host ADDR   serve 端口/地址（默认 8888 / 127.0.0.1）"
+  - "--no-llm          纯图执行，不调 LLM（测试用）"
+
+# ═══════════════════════════════════════════════════════════════════
+# 十、部署方式（gpa/oaf/ 独立部署包，包名 = 任务英文名）
+# ═══════════════════════════════════════════════════════════════════
+deployment:
+  package_dir: "gpa/oaf/  # 开发环境: core_lite.py + cli_lite.py + config.yaml + xxx_oaf.yaml + pyproject.toml + compile.py"
+  template: "pyproject.toml 是通用模板，包名以宏 {NAME} 表示（第一行声明），构建时由 compile.py 替换"
+  build: "cd gpa/oaf && python compile.py --name <任务名>   # → dist/{NAME}-{version}-py3-none-any.whl（PEP 427，零依赖）；省略 --name 时自动从 *_oaf.yaml 文件名推断"
+  install: "pip install dist/{NAME}-*.whl"
+  invoke: "{NAME}         # 包名=任务英文名，直接唤起对话"
+  new_task: >
+    新任务流程: 1) 编写 {name}_oaf.yaml（本 schema 语法） 2) python compile.py --name {name}
+    （无需修改 pyproject.toml——包名宏 {NAME} 由 compile.py 替换；如目录内已有
+    {name}_oaf.yaml 也可省略 --name 自动推断） 3) pip install dist/{name}-*.whl
+    4) 以 {name} 命令唤起（无参数=对话，--query=单次，--serve=REST）
+
+# ═══════════════════════════════════════════════════════════════════
+# 十一、依赖注入（编程接口 Automaton(...)）
+# ═══════════════════════════════════════════════════════════════════
+dependency_injection:
+  llm: "Callable(prompt, system, model) → str；支持可选 on_token 参数(流式)"
+  tool_dispatch: "Callable(name, args) → str"
+  retrieval_dispatch: "Callable(query, {top_k, source}) → str"
+  agent_dispatch: "Callable(node, inp) → str；agent 节点执行器（默认由 cli_lite 提供，
+    基于 openai tools 的 react 循环；亦可注入 gpa.core.Agent 等自定义执行器）"
+  on_token: "Callable(token_str) → None"
+  on_event: "Callable(event_type, data_dict) → None"
+  user_input: "str 初始输入"
+
+# ═══════════════════════════════════════════════════════════════════
+# 十二、与 nl2agent.md 的字段对照表（防止生成时用错旧字段名）
+# ═══════════════════════════════════════════════════════════════════
+nl2agent_mapping:
+  correct:                     # schema 实际字段（core_lite.py 支持）
+    - "while.max_iterations    （默认 20）"
+    - "parallel.children       （别名 nodes）"
+    - "reduce.operations       （别名 ops）"
+    - "subflow.oaf_path        （外部文件路径）"
+    - "validate.validate_type / num_skeptics / context / lenses / require_pass"
+    - "transform: lower|upper|json_encode|concat|truncate:N|template:{data}"
+    - "retrieval.query / source / top_k"
+  outdated:                    # nl2agent.md 旧字段（core_lite.py 不支持，勿生成）
+    - "✗ while.max_loops          → 应为 max_iterations"
+    - "✗ parallel.branches        → 应为 children"
+    - "✗ reduce.strategy concat/sum/json_merge → 应为 operations"
+    - "✗ subflow.workflow/node_ref（内联） → 应为 oaf_path（外部文件）"
+    - "✗ validate.criteria        → 应为 validate_type/lenses"
+    - "✗ transform: uppercase/lowercase/trim/merge/json_stringify"
+    - "✗ edge condition 的 $.path 比较表达式"

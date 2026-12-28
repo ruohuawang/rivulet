@@ -1,0 +1,82 @@
+"""Windows distribution entry point and private DSH bridge."""
+import sys
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--version"]:
+        from rivulet import __version__
+        print(__version__)
+        return 0
+    if args[:1] == ["--dsh-prepare"]:
+        import json
+        from rivulet.desktop.daemon_bridge import DaemonConnector
+        connector = DaemonConnector()
+        try:
+            existing = connector._client_from_info()
+            if existing is not None:
+                status = existing.status()
+                terminal = {"done", "completed", "stopped", "cancelled", "canceled",
+                            "error", "failed", "incomplete", "unverified", "max_steps"}
+                if status.get("state") != "idle" or any(
+                        t.get("status") not in terminal for t in existing.tasks()):
+                    raise RuntimeError("Rivulet has an active task; retry after it finishes")
+                result = connector.shutdown(existing)
+                if not result.get("completed"):
+                    raise RuntimeError("Rivulet daemon did not shut down")
+            client = connector.connect()
+            import hashlib, os
+            owner = connector.workspace / "desktop" / "dsh_bridge_owner.json"
+            owner.parent.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256(os.environ["RIVULET_API_KEY"].encode()).hexdigest()
+            owner.write_text(json.dumps({"pid": client.daemon_pid, "digest": digest}), encoding="utf-8")
+            print(json.dumps({"ready": True}), flush=True)
+            return 0
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)}), flush=True)
+            return 1
+    if args[:1] == ["--dsh-stop"]:
+        import hashlib, json, os
+        from rivulet.desktop.daemon_bridge import DaemonConnector
+        connector = DaemonConnector()
+        client = connector._client_from_info()
+        owner = connector.workspace / "desktop" / "dsh_bridge_owner.json"
+        try:
+            record = json.loads(owner.read_text(encoding="utf-8"))
+            digest = hashlib.sha256(os.environ["RIVULET_API_KEY"].encode()).hexdigest()
+            if client is None or record.get("pid") != client.daemon_pid or record.get("digest") != digest:
+                return 1
+            if client.status().get("state") != "idle":
+                return 2
+            result = connector.shutdown(client)
+            if result.get("completed"):
+                owner.unlink(missing_ok=True)
+                return 0
+        except (OSError, ValueError, KeyError):
+            pass
+        return 1
+    if args[:1] == ["--daemon-internal"]:
+        from rivulet.stream.daemon_main import main as daemon_main
+        return daemon_main(args[1:])
+    if args[:1] == ["--dsh-submit"]:
+        import json
+        from rivulet.desktop.daemon_bridge import DaemonConnector
+        try:
+            goal = sys.stdin.read().strip()
+            if not goal:
+                raise ValueError("任务不能为空")
+            client = DaemonConnector().connect()
+            task_id = client.submit(goal, source="dsh")
+            print(json.dumps({"task_id": task_id}, ensure_ascii=False), flush=True)
+            return 0
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False), flush=True)
+            return 1
+    if not args:
+        args = ["desktop"]
+    from rivulet.entry import main as cli_main
+    return cli_main(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

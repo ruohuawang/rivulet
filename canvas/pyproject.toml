@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rivulet-canvas"
+version = "3.4.0"
+description = "Rivulet V3 optional React Flow canvas static assets"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+package-dir = {"" = ".."}
+
+[tool.setuptools.packages.find]
+where = [".."]
+include = ["rivulet.canvas"]
+
+[tool.setuptools.package-data]
+"rivulet.canvas" = ["static/*", "static/assets/*"]

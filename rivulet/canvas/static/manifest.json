@@ -1,0 +1,32 @@
+{
+  "available": true,
+  "version": "rivulet-canvas/3.4",
+  "files": [
+    {
+      "path": "assets/main-BPI-oKx_.css",
+      "bytes": 27968,
+      "sha256": "5eeec3909fc7842a1d1486495379329f7d30812d4b942a4a655861d2fdc0ea74"
+    },
+    {
+      "path": "assets/main-rZhbW9AC.js",
+      "bytes": 519178,
+      "sha256": "15eaa28625c43de17396c4cbfdd07b54ff1645924c6a8ef4e2a4bef9f139684d"
+    },
+    {
+      "path": "index.html",
+      "bytes": 394,
+      "sha256": "319ab06a5a276343b031a6bca895989d869d987cda0808dae60eea217a62a394"
+    },
+    {
+      "path": "LICENSES.txt",
+      "bytes": 184,
+      "sha256": "4f015e22a1a54c077e55a62754cae5dd91027f985c9199b8f1cebca0dfa8480c"
+    },
+    {
+      "path": "sbom.json",
+      "bytes": 489,
+      "sha256": "a95009a43f7dd3b854b09e63945f21ba63afd09c646097717af945a8e35a8f3d"
+    }
+  ],
+  "total_bytes": 548213
+}

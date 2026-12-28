@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+
+DEFAULT_MAX_STEPS = 9999
+
+
+def read_cua_preferences(workspace: Path) -> dict:
+    try:
+        data = json.loads((Path(workspace) / "desktop" / "cua_preferences.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("invalid preferences")
+    except (OSError, ValueError):
+        data = {}
+    steps = data.get("max_steps", DEFAULT_MAX_STEPS)
+    if type(steps) is not int or steps < 1:
+        steps = DEFAULT_MAX_STEPS
+    return {"auto_approve": data.get("auto_approve") is True, "max_steps": steps}
+
+
+def save_cua_preferences(workspace: Path, *, auto_approve: bool, max_steps: int) -> None:
+    if type(max_steps) is not int or max_steps < 1:
+        raise ValueError("最大操作步骤必须为正整数")
+    path = Path(workspace) / "desktop" / "cua_preferences.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="cua-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"auto_approve": bool(auto_approve), "max_steps": max_steps}, f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)

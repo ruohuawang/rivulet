@@ -1,0 +1,8 @@
+{
+  "stream": [
+    "click 320 240\ntype \"hello rivulet\"\nkey enter\ndone \"演示任务完成\"\n"
+  ],
+  "reflect": [
+    {"task_completed": true, "should_continue": false, "summary": "演示任务完成", "next_instruction": ""}
+  ]
+}

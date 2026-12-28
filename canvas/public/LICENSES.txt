@@ -1,0 +1,5 @@
+Rivulet Canvas static assets (build output).
+React / React-DOM: MIT License.
+@xyflow/react: MIT License.
+Zod: MIT License.
+No bundled fonts; reuses rivulet/assets/fonts (SIL OFL 1.1).

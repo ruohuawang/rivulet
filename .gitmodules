@@ -1,0 +1,4 @@
+[submodule "private/design-lab"]
+	path = private/design-lab
+	url = https://github.com/ruohuawang/rivulet-design-lab.git
+	branch = design-lab

@@ -1,0 +1,30 @@
+# OAF 独立部署包通用模板 — 包名宏 {NAME}
+# 本文件不写死具体包名：所有出现 {NAME} 处代表包名（任务英文名），
+# 构建时由 compile.py 替换为真实任务名。
+# 构建：cd oaf && python compile.py --name <任务名>  →  dist/{NAME}-{version}-py3-none-any.whl
+#      （省略 --name 时自动从目录内 *_oaf.yaml 文件名推断，如 {NAME}_oaf.yaml → {NAME}）
+# 安装：pip install dist/{NAME}-*.whl
+# 唤起：{NAME}  （直接进入对话）
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "{NAME}"
+version = "0.1.0"
+description = "{NAME} OAF 工作流部署包"
+requires-python = ">=3.10"
+dependencies = [
+    "pyyaml>=6.0",
+    "openai>=1.0",
+]
+
+# 唯一入口：安装后直接以包名唤起对话（{NAME} 命令）
+[project.scripts]
+{NAME} = "cli_lite:main"
+
+[tool.setuptools]
+py-modules = ["core_lite", "cli_lite"]
+
+[tool.setuptools.data-files]
+"oaf" = ["config.yaml", "{NAME}_oaf.yaml"]

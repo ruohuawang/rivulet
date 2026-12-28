@@ -1,0 +1,18 @@
+identity:
+  name: parent-runner
+  description: 父工作流：LLM → subflow(子OAF) → LLM 汇总（测试用）
+
+workflow:
+  start: parent_llm
+  nodes:
+    - id: parent_llm
+      type: llm
+      prompt: "父节点：接收用户输入并传达给子工作流。"
+      next: sub_flow
+    - id: sub_flow
+      type: subflow
+      oaf_path: gpa/oaf/sub_analyzer.yaml
+      next: final_llm
+    - id: final_llm
+      type: llm
+      prompt: "汇总子工作流的分析结果，输出最终结论。"

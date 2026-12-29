@@ -1186,10 +1186,16 @@ class DesktopApp:
         """V3.3：打开长期任务/审批工作台（IPC DTO 驱动，只读投影 + 显式命令）。"""
         if self._v3_workbench is None:
             from rivulet.desktop.windows.v3_workbench import V3Workbench
-            self._v3_workbench = V3Workbench(theme=self.theme, canvas_available=False)
+            from rivulet.canvas import available as canvas_available
+            self._v3_workbench = V3Workbench(theme=self.theme, canvas_available=canvas_available())
             self._v3_workbench.commandRequested.connect(self._on_v3_command)
             self._v3_workbench.browserLaunchRequested.connect(self._on_v3_browser_launch)
+            self._v3_workbench.openCanvasRequested.connect(lambda _tid: self._on_v3_browser_launch())
+            self._v3_workbench.canvasInstallRequested.connect(self._on_v3_install_canvas)
+            self._v3_workbench.canvasUrlInstallRequested.connect(self._on_v3_install_canvas_url)
             self._install_window_chrome(self._v3_workbench, "workbench")
+        from rivulet.canvas import available as canvas_available
+        self._v3_workbench.set_canvas_available(canvas_available())
         self._poll_v3_state()
         self._v3_workbench.show()
         self._v3_workbench.raise_()
@@ -1218,9 +1224,58 @@ class DesktopApp:
         self._ipc.submit(("v3-command", str(envelope.get("request_id") or id(envelope))),
                          lambda: client.v3_command(envelope), completed, control=True)
 
+    def _on_v3_install_canvas(self):
+        """Install only the checked static resources of a user-selected wheel."""
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from rivulet.canvas import available
+        from rivulet.canvas.manager import install
+        path, _ = QFileDialog.getOpenFileName(
+            self._v3_workbench, "选择可信的 Rivulet Canvas 安装包", "",
+            "Python wheel (*.whl)")
+        if not path:
+            return
+        try:
+            install(path)
+        except (OSError, ValueError, __import__("zipfile").BadZipFile) as exc:
+            QMessageBox.warning(self._v3_workbench, "画布安装失败", str(exc))
+            return
+        self._canvas_install_finished()
+
+    def _canvas_install_finished(self):
+        from rivulet.canvas import available
+        if self._v3_workbench is not None:
+            self._v3_workbench.set_canvas_available(available())
+            self._v3_workbench._status.setText("画布已安装")
+        self._on_v3_browser_launch()
+
+    def _on_v3_install_canvas_url(self):
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        from rivulet.canvas.manager import OFFICIAL_URL, install_url
+        url, ok = QInputDialog.getText(
+            self._v3_workbench, "从链接安装画布",
+            "粘贴官方 GitHub Canvas 发布链接", text=OFFICIAL_URL)
+        if not ok or not url.strip():
+            return
+        if self._v3_workbench is not None:
+            self._v3_workbench._status.setText("正在下载并校验画布…")
+
+        def finished(value, error, _):
+            if error:
+                if self._v3_workbench is not None:
+                    self._v3_workbench._status.setText("画布安装失败")
+                QMessageBox.warning(self._v3_workbench, "画布安装失败", str(error))
+                return
+            self._canvas_install_finished()
+
+        self._ipc.submit("canvas-url-install", lambda: install_url(url.strip()), finished)
+
     def _on_v3_browser_launch(self):
         """一次性 256-bit ticket → URL fragment 启动本地浏览器画布。"""
         import webbrowser
+        from rivulet.canvas import available
+        if not available():
+            self._on_v3_install_canvas()
+            return
         if self._daemon_client is None:
             return
         client = self._daemon_client

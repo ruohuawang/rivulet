@@ -18,8 +18,14 @@ ALLOWED_NAMES = frozenset((
 ))
 
 
+def static_dir() -> Path:
+    """Resolve the active user-installed data bundle on every request."""
+    from rivulet.canvas.manager import installed_dir
+    return installed_dir() or STATIC_DIR
+
+
 def available() -> bool:
-    return (STATIC_DIR / "index.html").is_file()
+    return (static_dir() / "index.html").is_file()
 
 
 def _safe_rel(rel: str) -> Optional[Path]:
@@ -33,7 +39,7 @@ def _safe_rel(rel: str) -> Optional[Path]:
     for p in parts:
         if p.startswith(".") or "/" in p:
             return None
-    target = STATIC_DIR.joinpath(*parts)
+    target = static_dir().joinpath(*parts)
     if not target.is_file():
         return None
     if s in ALLOWED_NAMES:
@@ -61,11 +67,12 @@ def manifest() -> Dict[str, object]:
     """SHA256 清单与包体大小（第12章）。"""
     files = []
     total = 0
-    if STATIC_DIR.is_dir():
-        for p in sorted(STATIC_DIR.rglob("*")):
+    root = static_dir()
+    if root.is_dir():
+        for p in sorted(root.rglob("*")):
             if not p.is_file():
                 continue
-            rel = p.relative_to(STATIC_DIR).as_posix()
+            rel = p.relative_to(root).as_posix()
             if _safe_rel(rel) is None:
                 continue
             data = p.read_bytes()

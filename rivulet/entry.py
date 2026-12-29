@@ -30,7 +30,7 @@ _EPILOG = """示例:
   rivulet desktop --install-shortcut                    # 创建桌面快捷方式
 """
 
-_SUBCOMMANDS = ("init", "doctor", "config", "knowledge", "cli", "stream", "desktop", "-h", "--help")
+_SUBCOMMANDS = ("init", "doctor", "config", "knowledge", "canvas", "cli", "stream", "desktop", "-h", "--help")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,9 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_EPILOG,
     )
-    sub = p.add_subparsers(dest="command", metavar="{init,doctor,config,knowledge,cli,stream,desktop}")
+    sub = p.add_subparsers(dest="command", metavar="{init,doctor,config,knowledge,canvas,cli,stream,desktop}")
 
     sub.add_parser("knowledge", help="管理本地记忆与知识库")
+    sub.add_parser("canvas", help="安装或检查本地画布资源")
 
     # ── 初始化 / 自检 ───────────────────────────────────────────
     pi = sub.add_parser("init", help="初始化用户配置（交互式写入 API Key / Base URL / 模型）")
@@ -134,6 +135,9 @@ def main(argv=None) -> int:
     if first == "knowledge":
         from rivulet.knowledge import main as knowledge_main
         return knowledge_main(argv[1:])
+    if first == "canvas":
+        from rivulet.canvas.manager import main as canvas_main
+        return canvas_main(argv[1:])
     if first not in _SUBCOMMANDS and not first.startswith("-"):
         return _run_tui(" ".join(argv))
 

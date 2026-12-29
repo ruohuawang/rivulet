@@ -62,6 +62,7 @@ rivulet = [
     "oaf_schema.yaml",
     "config.example.yaml",
     "desktop/assets/*",
+    "desktop/*.ps1",
     "oaf/*.yaml",
     # L14/G03：应用内合法字体与许可、运行时图标随包发布
     "assets/fonts/*.ttc",

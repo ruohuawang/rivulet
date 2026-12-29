@@ -29,6 +29,8 @@ class V3Workbench(QWidget):
     commandRequested = Signal(dict)          # envelope dict
     openCanvasRequested = Signal(str)        # graph/task id
     browserLaunchRequested = Signal()
+    canvasInstallRequested = Signal()
+    canvasUrlInstallRequested = Signal()
 
     def __init__(self, *, theme: str = "dark", canvas_available: bool = False, parent=None):
         super().__init__(parent)
@@ -114,11 +116,17 @@ class V3Workbench(QWidget):
         title.setObjectName("Title")
         self._btn_canvas = QPushButton("打开画布")
         self._btn_browser = QPushButton("浏览器画布")
+        self._btn_install_canvas = QPushButton("安装 / 更新画布")
+        self._btn_canvas_url = QPushButton("从链接安装")
         self._btn_canvas.clicked.connect(self._on_open_canvas)
         self._btn_browser.clicked.connect(self.browserLaunchRequested.emit)
+        self._btn_install_canvas.clicked.connect(self.canvasInstallRequested.emit)
+        self._btn_canvas_url.clicked.connect(self.canvasUrlInstallRequested.emit)
         top.addWidget(title, 1)
         top.addWidget(self._btn_canvas)
         top.addWidget(self._btn_browser)
+        top.addWidget(self._btn_install_canvas)
+        top.addWidget(self._btn_canvas_url)
         l.addLayout(top)
         self._status = QLabel("等待任务…")
         self._status.setObjectName("Muted")
@@ -305,7 +313,8 @@ class V3Workbench(QWidget):
     def _on_open_canvas(self) -> None:
         tid = self._selected_task_id()
         if not self._canvas_available:
-            self._status.setText("画布模块未安装：请先安装 rivulet-canvas 可选包")
+            self._status.setText("画布尚未安装，请选择本地 rivulet-canvas wheel")
+            self.canvasInstallRequested.emit()
             return
         self.openCanvasRequested.emit(tid)
 

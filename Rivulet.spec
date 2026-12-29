@@ -2,7 +2,12 @@
 from PyInstaller.utils.hooks import collect_data_files
 
 datas = []
-datas += collect_data_files('rivulet')
+# Canvas is an independently installed extension. The source tree also
+# contains private Design Lab assets, which must never enter a public build.
+datas += [
+    item for item in collect_data_files('rivulet')
+    if not item[1].replace('\\', '/').startswith('rivulet/canvas/static')
+]
 
 
 a = Analysis(

@@ -53,7 +53,7 @@ class TestZeroApiInfrastructure(unittest.TestCase):
         self.assertEqual(rt.status()["last_result"]["status"], "completed")
         self.assertEqual([r["name"] for r in exe.records], ["click"])
         self.assertEqual(model.stream_calls, 1)
-        self.assertEqual(model.reflect_calls, 1)
+        self.assertEqual(model.reflect_calls, 0)
         self.assertGreater(screen.calls, 0)
         rt.close()
 

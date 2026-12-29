@@ -78,7 +78,7 @@ def _legacy_palette(theme: str) -> dict:
 DARK = _legacy_palette("dark")
 LIGHT = _legacy_palette("light")
 
-# ── 流体角色状态参数（Organic Flow 合同 6.2；共享源为 generated_design_tokens.py）──
+# ── 流体角色状态参数（Organic Flow 合同 6.2；共享源为 design/tokens.json）──
 # name -> (color_key, A 振幅, omega 角速度 rad/s, fps)
 ORB_STATES = {
     name: (spec["colorToken"], float(spec["amplitude"]),

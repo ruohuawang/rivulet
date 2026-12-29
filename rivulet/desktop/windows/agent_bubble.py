@@ -4,7 +4,8 @@ from __future__ import annotations
 import os
 import re
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from rivulet.desktop.theme import palette
@@ -64,7 +65,9 @@ class AgentBubble(QWidget):
         super().__init__(None, flags)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFixedWidth(292)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._anchor = None
+        self.setFixedWidth(240)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 10)
         self.label = QLabel(self)
@@ -78,9 +81,21 @@ class AgentBubble(QWidget):
 
     def set_theme(self, theme):
         c = palette(theme)
-        self.setStyleSheet(
-            f"AgentBubble {{background:{c['surface']}; border:1px solid {c['border']}; border-radius:14px;}}"
-            f" QLabel {{color:{c['text']}; background:transparent; border:none; font-size:12px;}}")
+        self._fill = QColor(c["surface"])
+        self._outline = QColor("#72ad99" if theme == "light" else "#73ad99")
+        self.label.setStyleSheet(
+            f"color:{c['text']}; background:transparent; border:none; font-size:12px;")
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width = 1.5
+        painter.setPen(QPen(self._outline, width))
+        painter.setBrush(self._fill)
+        inset = width / 2
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), 14, 14)
+        painter.end()
 
     def show_status(self, anchor, text, *, duration_ms=0):
         message = public_status(text)
@@ -88,34 +103,45 @@ class AgentBubble(QWidget):
             return
         self.label.setText(message)
         self.adjustSize()
-        # The orb can expand toward the upper left. Position the bubble using
-        # its stable collapsed position so it stays beside the visible orb.
-        rect = anchor.geometry()
-        if hasattr(anchor, "anchor"):
-            from rivulet.desktop.theme import METRICS
-            point = anchor.anchor()
-            rect = rect.translated(point.x() - rect.x(), point.y() - rect.y())
-            rect.setSize(QSize(METRICS.ambient_orb_only, METRICS.ambient_orb_only))
+        if self._anchor is not anchor:
+            if self._anchor is not None and hasattr(self._anchor, "orbMoved"):
+                self._anchor.orbMoved.disconnect(self._follow)
+            self._anchor = anchor
+            if hasattr(anchor, "orbMoved"):
+                anchor.orbMoved.connect(self._follow)
+        self._position()
+        self.show()
+        if os.name == "nt":
+            self._exclude_from_capture()
+        self.timer.stop()
+        if duration_ms > 0:
+            self.timer.start(duration_ms)
+
+    def _follow(self):
+        if self.isVisible():
+            self._position()
+
+    def _position(self):
+        anchor = self._anchor
+        rect = anchor.orb_rect() if hasattr(anchor, "orb_rect") else anchor.geometry()
         screen = QApplication.screenAt(rect.center()) or QApplication.primaryScreen()
         if screen is None:
             return
         area = screen.availableGeometry()
-        x = min(max(rect.right() - self.width() + 1, area.left()), area.right() - self.width() + 1)
-        y = max(area.top(), rect.top() - self.height() - 8)
+        x = rect.center().x() - self.width() // 2
+        x = min(max(x, area.left()), area.right() - self.width() + 1)
+        y = rect.top() - self.height() - 4
+        if y < area.top():
+            y = min(rect.bottom() + 5, area.bottom() - self.height() + 1)
         self.move(QPoint(x, y))
-        self.show()
-        if os.name == "nt":
-            # Best effort on supported Windows versions. Never change capture
-            # policy for other windows.
-            try:
-                import ctypes
-                from ctypes import wintypes
-                affinity = ctypes.windll.user32.SetWindowDisplayAffinity
-                affinity.argtypes = [wintypes.HWND, wintypes.DWORD]
-                affinity.restype = wintypes.BOOL
-                affinity(wintypes.HWND(int(self.winId())), 0x11)
-            except (AttributeError, OSError):
-                pass
-        self.timer.stop()
-        if duration_ms > 0:
-            self.timer.start(duration_ms)
+
+    def _exclude_from_capture(self):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            affinity = ctypes.windll.user32.SetWindowDisplayAffinity
+            affinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+            affinity.restype = wintypes.BOOL
+            affinity(wintypes.HWND(int(self.winId())), 0x11)
+        except (AttributeError, OSError):
+            pass

@@ -47,12 +47,13 @@ def test_settings_and_conversation_menu(tmp_path):
     window = ChatWindow(ChatStore(tmp_path / "chat.sqlite3"), theme="light")
     window.show()
     app.processEvents()
-    assert not window._conversation_menu_button.isEnabled()
+    assert window._conversation_menu_button.isEnabled()
+    assert [a.text() for a in window._conversation_menu_button.menu().actions() if a.isEnabled() and not a.isSeparator()] == ["能力", "设置"]
     cid = window.store.create_conversation("default", "default/test")
     window._load_conversations(cid)
     assert window._conversation_menu_button.isEnabled()
-    assert [a.text() for a in window._conversation_menu_button.menu().actions()] == [
-        "重命名对话", "移动到项目", "删除对话"]
+    assert [a.text() for a in window._conversation_menu_button.menu().actions() if not a.isSeparator()] == [
+        "重命名对话", "移动到项目", "历史版本", "删除对话", "能力", "设置"]
     window._exiting = True
     window.close()
     settings.close()

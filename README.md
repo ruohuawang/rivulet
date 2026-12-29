@@ -4,8 +4,8 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 
 ## 安装 Windows 版
 
-1. 打开 [Rivulet 1.0.3 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.3)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.0.3/Rivulet-1.0.3-Windows-x64.zip)。
-2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.0.3`。保留 `Rivulet` 文件夹中的 `_internal`。
+1. 打开 [Rivulet 1.1.0 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.1.0)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.1.0/Rivulet-1.1.0-Windows-x64.zip)。
+2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.1.0`。保留 `Rivulet` 文件夹中的 `_internal`。
 3. 双击 `Rivulet\Rivulet.exe` 启动独立版。首次使用时，在设置中填写模型地址、模型 ID 和 API Key。
 4. 如需桌面快捷方式，在解压目录的 PowerShell 中运行：
 
@@ -22,8 +22,8 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 1. 将 `RIVULET_EXE` 设置为实际的 EXE 路径。以下 PowerShell 命令将它保存为当前用户环境变量。请替换示例路径。
 
    ```powershell
-   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.0.3\Rivulet\Rivulet.exe", "User")
-   $env:RIVULET_EXE = "C:\Apps\rivulet-1.0.3\Rivulet\Rivulet.exe"
+   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.1.0\Rivulet\Rivulet.exe", "User")
+   $env:RIVULET_EXE = "C:\Apps\rivulet-1.1.0\Rivulet\Rivulet.exe"
    ```
 
 2. 在 DSH 的「添加插件」中粘贴下面的 GitHub 地址，点击安装并启用。
@@ -42,11 +42,11 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 3. 重启已运行的 DSH，使其读取新的环境变量。在 DSH 对话中输入 `/cua 打开浏览器，进入 Hugging Face`。任务的观察、工具调用和回复都显示在该 DSH 对话中。
 4. 点击桌面悬浮球可以向 DSH 发送文字。面板中选择目标对话。只有一个已打开的主对话时会自动选中；多个对话时请核对所选对话。
 
-插件启用后只启动悬浮球。独立版对话窗口由你手动启动。DSH 需要保持运行。插件通过 GitHub 附件分发，目前需要粘贴链接或选择下载的 `.tgz` 文件。
+插件启用后只启动悬浮球。独立版对话窗口由你手动启动。DSH 需要保持运行。独立版为 1.1.0，DSH 插件沿用 1.0.3。插件通过 GitHub 附件分发，目前需要粘贴链接或选择下载的 `.tgz` 文件。
 
 ## 独立版使用
 
-在 Rivulet 对话窗口中输入问题，或输入 `/cua` 加上电脑操作目标。独立版使用自己的模型设置和任务记录。涉及敏感操作时，请检查授权提示。锁屏或 Windows 权限提示可能影响桌面操作。
+在 Rivulet 对话窗口中输入问题，或输入 `/cua` 加上电脑操作目标。独立版使用自己的模型设置和任务记录。视觉代理根据最新截图决定下一步，确认完成后结束。可在[键盘设置说明](docs/CUA_KEYBOARD.md)中查看禁止列表和紧急停止键。涉及敏感操作时，请检查授权提示。锁屏或 Windows 权限提示可能影响桌面操作。
 
 ## 安装 Canvas
 
@@ -71,6 +71,8 @@ python -m venv .venv
 ### 本地调试记录
 
 独立版会把模型请求、服务返回的内容与推理字段、工具调用和结果写入本地工作区的 `history/raw`。默认工作区为 `~/rivulet-workspace`，也可通过 `RIVULET_WORKSPACE` 指定。可从「能力」中打开记录查看。桌面请求各有一个 JSONL 文件，后台 CUA 任务另存为 `cua-<任务 ID>-<标识>.jsonl`，桌面记录中的任务 ID 可用于查找对应文件。模型服务没有返回的内部推理无法记录。DSH 对话由 DSH 保存，插件调用的本地工具记录以实际产生的记录为准。
+
+从 1.1.0 起，工作区的 `history/timing` 目录里有同名的耗时记录。按 `step` 查看步骤，按 `phase` 查看截图、审批、请求、首个输出和动作执行。 `since_start_ms` 是从记录开始到该事件的毫秒数，`duration_ms` 是当前阶段的耗时。阶段之间可能包含彼此，例如动作耗时包含审批和截图校验。可用 `http_request_id` 对照同一次请求的发送与响应记录。
 
 原始记录可能包含对话内容、截图、文件内容及工具参数。文件保存在本机且未加密，请妥善保管，分享前检查并移除敏感信息。程序不记录 HTTP 认证头。
 

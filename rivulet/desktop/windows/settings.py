@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QVBoxLayout, QWidget,
+    QPushButton, QVBoxLayout, QWidget, QDialog, QPlainTextEdit,
 )
 
 from rivulet.desktop.platform.hotkey import parse_hotkey
@@ -27,6 +27,7 @@ class SettingsWindow(QWidget):
     """控制中心：观察开关、主题、置顶、热键改绑、授权撤销与历史清除。"""
 
     cuaPreferencesChanged = Signal(bool, object)
+    blockedCombosChanged = Signal(object)
     observationToggled = Signal(bool)
     themeChanged = Signal(str)
     alwaysOnTopToggled = Signal(bool)
@@ -41,6 +42,7 @@ class SettingsWindow(QWidget):
         super().__init__(parent)
         self.setWindowTitle("Rivulet 控制中心")
         self.setObjectName("SettingsWindow")
+        self._theme_name = theme
         self.resize(580, 700)
         self._policy = policy or PermissionPolicy(resolve_workspace_dir())
         root = QVBoxLayout(self)
@@ -109,6 +111,22 @@ class SettingsWindow(QWidget):
         step_row.addWidget(self._cua_steps, 1)
         permissions.addLayout(step_row)
         self._cua_last_steps = 9999
+        from rivulet.vision.key_policy import DEFAULT_BLOCKED_COMBOS
+        self._blocked_combos = list(DEFAULT_BLOCKED_COMBOS)
+        key_row = QHBoxLayout()
+        self._blocked_summary = QLabel()
+        self._blocked_summary.setWordWrap(True)
+        self._update_blocked_summary()
+        key_row.addWidget(self._blocked_summary, 1)
+        edit_keys = QPushButton("编辑禁止列表")
+        edit_keys.clicked.connect(self._edit_blocked_combos)
+        key_row.addWidget(edit_keys)
+        permissions.addLayout(key_row)
+        self._emergency_status = QLabel()
+        self._emergency_status.setObjectName("Muted")
+        self._emergency_status.setWordWrap(True)
+        permissions.addWidget(self._emergency_status)
+        self.set_emergency_hotkey_status("unavailable")
 
         note = QLabel(
             "权限：工作区内读取放行；工作区外写入/删除/发送消息/上传/危险命令需逐次审批。\n"
@@ -175,6 +193,67 @@ class SettingsWindow(QWidget):
         self._cua_last_steps = int(prefs.get("max_steps", 9999)
         )
         self._cua_steps.setText(str(self._cua_last_steps))
+        if "blocked_combos" in prefs:
+            self._blocked_combos = list(prefs["blocked_combos"])
+            self._update_blocked_summary()
+
+    def _update_blocked_summary(self):
+        self._blocked_summary.setText("CUA 禁止按键 · " +
+            ("、".join(self._blocked_combos) if self._blocked_combos else "无自定义禁止项"))
+
+    def set_emergency_hotkey_status(self, status: str):
+        if status == "registered":
+            text = "紧急停止键 Ctrl+Alt+Shift+F12 已注册。按一次停止并暂停输入，再按一次解除暂停。"
+        elif status == "paused":
+            text = "CUA 已暂停。按 Ctrl+Alt+Shift+F12 解除暂停。"
+        elif status == "registration_failed":
+            text = "紧急停止键注册失败，可能与其他软件冲突。请使用对话中的停止按钮。"
+        else:
+            text = "紧急停止键状态不可用。可使用对话中的停止按钮。"
+        self._emergency_status.setText(text)
+
+    def _edit_blocked_combos(self):
+        from rivulet.vision.key_policy import DEFAULT_BLOCKED_COMBOS, normalize_blocked_combos
+        dialog = QDialog(self)
+        dialog.setWindowTitle("CUA 禁止按键")
+        dialog.resize(430, 350)
+        layout = QVBoxLayout(dialog)
+        hint = QLabel("每行填写一个组合键，例如 win+l。命中列表的组合不会发送。\n"
+                      "紧急停止键 ctrl+alt+shift+f12 始终保留给用户。")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        editor = QPlainTextEdit(dialog)
+        editor.setPlainText("\n".join(self._blocked_combos))
+        layout.addWidget(editor, 1)
+        error = QLabel(dialog)
+        error.setWordWrap(True)
+        layout.addWidget(error)
+        row = QHBoxLayout()
+        reset = QPushButton("恢复默认", dialog)
+        reset.clicked.connect(lambda: editor.setPlainText("\n".join(DEFAULT_BLOCKED_COMBOS)))
+        row.addWidget(reset)
+        row.addStretch()
+        cancel = QPushButton("取消", dialog)
+        cancel.clicked.connect(dialog.reject)
+        row.addWidget(cancel)
+        save = QPushButton("保存", dialog)
+        row.addWidget(save)
+        layout.addLayout(row)
+        def commit():
+            try:
+                values = normalize_blocked_combos([line.strip() for line in editor.toPlainText().splitlines()
+                                                   if line.strip()])
+            except ValueError as exc:
+                error.setText(str(exc))
+                return
+            self._blocked_combos = values
+            self._update_blocked_summary()
+            self.blockedCombosChanged.emit(values)
+            dialog.accept()
+        save.clicked.connect(commit)
+        from rivulet.desktop.windows.window_chrome import install_chrome
+        install_chrome(dialog, "dialog", self._theme_name)
+        dialog.exec()
 
     def _emit_cua_preferences(self, *_args) -> None:
         try:
@@ -212,6 +291,7 @@ class SettingsWindow(QWidget):
 
     def set_theme(self, theme: str) -> None:
         """主题变更后同步本窗口内联色（QSS 由 QApplication 统一更新）。"""
+        self._theme_name = theme
         c = palette(theme)
         self._theme.set_theme_colors(c)
         self._apply_style(theme)

@@ -1,6 +1,6 @@
 """Windows UIA 可信桌面上下文（G1.1-R3 B 包）。
 
-设计原则
+设计原则（严格对齐 ``docs/G1.1_R3_CONTRACTS.md`` §3 与整改指南 §6.1）：
 - 身份只来自 Win32 进程/窗口对象与 Windows UI Automation 元数据：
   HWND、PID、进程创建时间、可执行文件路径、窗口矩形、DPI、控件类型、
   AutomationId、IsPassword、支持的控制模式、真实焦点控件。

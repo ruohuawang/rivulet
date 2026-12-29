@@ -9,8 +9,8 @@
    运行时在流式回调内**同步执行**动作（不等整段回复结束），动作后再抓一帧新截图
    作为下一步观察。一步 = 一次模型流式调用 + 其间立即执行的所有动作行。
 
-2. **慢循环（Slow Reflection，验证）**
-   当执行器输出 `done`、连续快跑达到 `fast_burst_steps`、或检测到动作循环时，
+2. **可选验证**
+   默认由视觉代理依据最新截图输出 `done` 或 `stop` 结束任务。显式启用验证时，
    暂停快循环，把任务目标 + 动作历史 + 最新截图交给慢思考模型，要求严格输出
    JSON：`task_completed / should_continue / summary / next_instruction`。
    只有截图证据表明完成才结束；未完成但可继续则带着 next_instruction 回到快循环。
@@ -30,7 +30,7 @@
     idle ──submit──▶ queued ──worker──▶ observing ──▶ thinking ──token/行──▶ acting
                                           ▲                                  │
                                           └────────── 新帧观察 ◀─────────────┘
-    thinking/acting ──done|burst|cycle──▶ reflecting ──completed/incomplete──▶ idle
+    thinking/acting ──done|stop──▶ completed/incomplete──▶ idle
     any ──cancel──▶ stopped ──▶ idle
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from rivulet.core import WORKSPACE_ROOT
-from rivulet.raw_history import raw_event, trace_stream_execution
+from rivulet.raw_history import raw_event, trace_stream_execution, timing, set_trace_step
 from rivulet.effects.cancel import CancelToken
 from rivulet.effects.guard import GuardedExecutor
 from rivulet.stream.actions import ActionCommand, CoordMapper, LineActionParser
@@ -125,13 +125,14 @@ class StreamConfig:
     jpeg_quality: int = 60        # 模型帧 JPEG 质量
     context_window_tokens: int = 128000  # 模型上下文窗口估计值
     max_steps: int = 9999           # 单任务最多快循环步数
-    fast_burst_steps: int = 8     # 连续快跑步数上限，达到后进入慢反思
-    reflect: bool = True          # 是否启用慢思考验证
+    fast_burst_steps: int = 8     # 兼容旧配置，不再触发周期验证
+    reflect: bool = False         # 显式启用额外验证，仅用于兼容调用方
     reflect_max_rounds: int = 2   # 单任务最多反思轮数（含继续执行的轮次）
     settle_s: float = 0.35        # GUI 动作后等待界面稳定的秒数
     action_delay_s: float = 0.12  # 动作间最小间隔（防抖）
     coord_space: str = "pixel"    # pixel | norm1000
     max_tokens: Optional[int] = 768  # 快循环单次输出上限（动作行很短）
+    visual_output_timeout_s: float = 60.0  # 等待首个动作文本或后续输出的最长时间
     watch_interval_s: float = 0.8    # 观察线程采样间隔
     watch_diff_threshold: float = 0.03  # 触发 watch.change 的视觉差分阈值
     proactive_watch: bool = False    # 是否允许观察线程自动提交任务
@@ -151,12 +152,15 @@ class StreamConfig:
         for f in base.__dataclass_fields__:
             default = getattr(base, f)
             setattr(out, f, _coerce(raw.get(f), default))
+        # Old example configs enabled reflect by default. The new opt-in is explicit.
+        out.reflect = _coerce(raw.get("verify_completion"), False)
         if out.coord_space not in ("pixel", "norm1000"):
             out.coord_space = "pixel"
         out.max_edge = max(256, min(4096, out.max_edge))
         out.jpeg_quality = max(20, min(95, out.jpeg_quality))
         out.context_window_tokens = max(2048, out.context_window_tokens)
         out.max_steps = max(1, out.max_steps)
+        out.visual_output_timeout_s = max(1.0, out.visual_output_timeout_s)
         out.fast_burst_steps = max(1, min(out.max_steps, out.fast_burst_steps))
         return out
 
@@ -283,6 +287,7 @@ class StreamRuntime:
         # D01/E03：关闭生命周期与在途活动计数（含外部调用、验证、Journal 持久化）
         self._lifecycle = LIFECYCLE_RUNNING
         self._lifecycle_lock = threading.RLock()
+        self._idle_shutdown_reserved = False
         self._drain_cv = threading.Condition(threading.RLock())
         self._inflight: Dict[str, int] = {}
         self._shutdown_result: Optional[ShutdownResult] = None
@@ -327,6 +332,21 @@ class StreamRuntime:
     def lifecycle(self) -> str:
         return self._lifecycle
 
+    def reserve_idle_shutdown(self) -> bool:
+        """Atomically prevent new submissions only when no task is pending or running."""
+        with self._lifecycle_lock:
+            with self._drain_cv:
+                if (self._lifecycle != LIFECYCLE_RUNNING or self._idle_shutdown_reserved
+                        or self._inflight or self._cancel_tokens or self._busy
+                        or not self._queue.empty()):
+                    return False
+                self._idle_shutdown_reserved = True
+                return True
+
+    def release_idle_shutdown(self) -> None:
+        with self._lifecycle_lock:
+            self._idle_shutdown_reserved = False
+
     def _exit_inflight(self, name: str) -> None:
         with self._drain_cv:
             left = self._inflight.get(name, 0) - 1
@@ -354,7 +374,7 @@ class StreamRuntime:
         无任何副作用；此前已进入的外部准入已计入 _inflight，close 必然等待它完成。
         """
         with self._lifecycle_lock:
-            if self._lifecycle != LIFECYCLE_RUNNING:
+            if self._lifecycle != LIFECYCLE_RUNNING or self._idle_shutdown_reserved:
                 raise RuntimeError(f"运行时状态 {self._lifecycle}，拒绝新准入")
             with self._drain_cv:
                 self._inflight[name] = self._inflight.get(name, 0) + 1
@@ -892,7 +912,8 @@ class StreamRuntime:
         self._cancel_tokens[task_id] = CancelToken()
         self._done_events[task_id] = threading.Event()
         try:
-            self._queue.put({"id": task_id, "task": task, "source": source})
+            self._queue.put({"id": task_id, "task": task, "source": source,
+                             "queued_at": time.monotonic()})
         except Exception:
             # 入队失败立即回滚快照与任务上下文，避免泄漏（R10）
             self._task_handles.pop(task_id, None)
@@ -1085,14 +1106,17 @@ class StreamRuntime:
                 self._finish(item, "error", f"内部错误: {e}", 0, time.time(), error=str(e))
 
     def _finish(self, item: dict, status: str, summary: str, steps: int,
-                started: float, error: str = "") -> None:
+                started: float, error: str = "", *, retry_safe: bool = False,
+                dispatched: bool = False, stop_reason: str = "") -> None:
         task_id = item.get("id", "")
         authority = getattr(self.executor, "desktop_authority", None)
         if authority is not None:
             authority.finish(task_id)
         elapsed = round(time.time() - started, 2)
         result = {"task_id": task_id, "task": item.get("task", ""), "status": status,
-                  "summary": summary, "steps": steps, "elapsed": elapsed, "error": error}
+                  "summary": summary, "steps": steps, "elapsed": elapsed, "error": error,
+                  "retry_safe": bool(retry_safe), "dispatched": bool(dispatched),
+                  "stop_reason": stop_reason}
         with self._state_lock:
             self._busy = False
             self._current = None
@@ -1100,6 +1124,7 @@ class StreamRuntime:
             self._tasks_done += 1
         if status == "error" and error:
             self._emit("task.error", task_id=task_id, error=error)
+        timing("任务结束", status=status, reason=stop_reason, steps=steps, dispatched=dispatched)
         self._emit("task.done", **result)
         ev = self._done_events.get(task_id)
         if ev is not None:
@@ -1130,7 +1155,10 @@ class StreamRuntime:
         vision = (ctx.vision if ctx is not None else None) or self._screen_source
 
         def grab(label: str, emit: bool = True) -> ScreenFrame:
-            return self._grab(label, emit=emit, screen_source=vision)
+            start = time.monotonic()
+            frame = self._grab(label, emit=emit, screen_source=vision)
+            timing("截图", start, label=label, frame_id=frame.seq, jpeg_bytes=len(frame.jpeg))
+            return frame
 
         started = time.time()
         with self._state_lock:
@@ -1148,9 +1176,18 @@ class StreamRuntime:
         operations = 0
         operation_limit_hit = False
         denied_reason = ""
+        may_have_dispatched = False
+        retry_safe = False
+        stop_reason = ""
         failed_completion_attempts = 0
         stale_retries = 0
-        burst = 0
+        screen_unstable = False
+        from rivulet.vision.act import detect_browser_task_goal
+        browser_task = detect_browser_task_goal(goal)["is_browser_task"]
+        launch_attempts = {}
+        repeated_cycles = 0
+        empty_turns = 0
+        unchanged_observations = 0
         reflect_rounds = 0
         if hasattr(self, "cua_preferences"):
             self.cfg.max_steps = self.cua_preferences()["max_steps"]
@@ -1175,7 +1212,10 @@ class StreamRuntime:
             self._set_state(S_OBSERVING, task_id, label="initial")
             frame = grab("initial")
             messages: List[dict] = [
-                {"role": "system", "content": build_fast_system(self.cfg.coord_space)},
+                {"role": "system", "content": build_fast_system(
+                    self.cfg.coord_space,
+                    blocked_combos=self.cua_preferences().get("blocked_combos")
+                    if hasattr(self, "cua_preferences") else None)},
                 {"role": "user", "content": [
                     {"type": "text", "text": task_prompt(goal, frame.width, frame.height, self.cfg.coord_space,
                                                           workspace=getattr(self, "workspace", WORKSPACE_ROOT))},
@@ -1185,11 +1225,14 @@ class StreamRuntime:
 
             while steps < self.cfg.max_steps and not self._cancel.is_set():
                 from rivulet.stream.context_compaction import compact_cua_messages
+                steps += 1
+                set_trace_step(steps)
+                step_start = time.monotonic()
                 messages, compacted = compact_cua_messages(messages, context_window)
+                timing("准备上下文", step_start, messages=len(messages), compacted=compacted,
+                       frame_id=frame.seq)
                 if compacted:
                     self._emit("context.compacted", task_id=task_id, step=steps)
-                steps += 1
-                burst += 1
                 terminated = False  # 新一轮模型流开始，重置 done 终止标记
                 self._set_state(S_THINKING, task_id, step=steps)
                 before = frame
@@ -1205,14 +1248,29 @@ class StreamRuntime:
                     nonlocal frame, mapper, barrier_seq, terminated, action_failed
                     nonlocal operations, operation_limit_hit
                     nonlocal denied_reason, failed_completion_attempts
+                    nonlocal may_have_dispatched
+                    nonlocal loop_reason
                     if self._cancel.is_set() or terminated or self._lifecycle != LIFECYCLE_RUNNING:
                         return  # done / 取消 / 关闭 / 异常流后禁止后续新动作
-                    if cmd.name not in ("say", "done"):
+                    if screen_unstable and cmd.name in GUI_ACTIONS:
+                        results.append({"name": cmd.name, "action": cmd.raw, "ok": False,
+                                        "dispatched": False, "stale": True,
+                                        "detail": "屏幕仍在变化，等待稳定后重新观察"})
+                        terminated = True
+                        return
+                    if cmd.name not in ("say", "done", "stop"):
                         if operations >= self.cfg.max_steps:
                             operation_limit_hit = True
                             terminated = True
                             return
                         operations += 1
+                    if browser_task:
+                        from rivulet.stream.browser_launch import launch_signature
+                        launch = launch_signature(cmd)
+                        if launch and launch_attempts.get(launch, 0) >= 2:
+                            loop_reason = "已两次尝试相同的浏览器启动或切换操作，仍未确认目标窗口，已停止重复操作。"
+                            terminated = True
+                            return
                     step_action_lines.append(cmd.raw)
                     cmd.frame_id = frame.seq if frame is not None else 0
                     if cmd.name == "say":
@@ -1223,6 +1281,12 @@ class StreamRuntime:
                                         "detail": text, "gui": False})
                         history_lines.append(f"step {_step}: say \"{text}\"")
                         return
+                    if cmd.name == "stop":
+                        terminated = True
+                        st["stop"] = cmd.args.get("summary") or "需要用户接手"
+                        self._emit("action", task_id=task_id, step=_step, name="stop",
+                                   raw=cmd.raw, frame_id=cmd.frame_id)
+                        return
                     if cmd.name == "done":
                         terminated = True  # 终态标记：同一流后续动作一律不再执行
                         st["done"] = True
@@ -1232,6 +1296,7 @@ class StreamRuntime:
                         history_lines.append(f"step {_step}: done \"{st['done_summary']}\"")
                         return
                     if cmd.name == "screenshot":
+                        terminated = True
                         # 观察屏障：显式重新抓帧并刷新坐标映射
                         frame = grab(f"step{_step}-barrier")
                         mapper = self._mapper(frame)
@@ -1300,7 +1365,20 @@ class StreamRuntime:
                     self._set_state(S_ACTING, task_id, step=_step, action=cmd.raw)
                     self._emit("action", task_id=task_id, step=_step, name=cmd.name,
                                raw=cmd.raw, args=cmd.args, frame_id=cmd.frame_id)
-                    if isinstance(executor, GuardedExecutor):
+                    action_start = time.monotonic()
+                    timing("动作开始", action=cmd.name, frame_id=cmd.frame_id)
+                    # An exception from the executor may occur after input was
+                    # sent. Assume dispatch until the result proves otherwise.
+                    previously_dispatched = may_have_dispatched
+                    may_have_dispatched = True
+                    if cmd.name == "wait":
+                        may_have_dispatched = previously_dispatched
+                        seconds = min(30.0, max(0.0, float(cmd.args.get("seconds", 0))))
+                        cancelled = self._cancel.wait(seconds)
+                        res = {"ok": not cancelled, "name": "wait", "gui": False,
+                               "action": f"wait({seconds:g}s)", "dispatched": False}
+                        terminated = True
+                    elif isinstance(executor, GuardedExecutor):
                         # C08：逻辑动作身份由 GuardedExecutor 按 (task_id, step, 动作序号)
                         # 确定性分配，不再使用运行时全局序号；锁内重验截图有效性。
                         action_frame = frame
@@ -1314,8 +1392,11 @@ class StreamRuntime:
                             if _af is None:
                                 return True, ""
                             fresh = grab(f"step{_step}-precheck", emit=False)
+                            check_start = time.monotonic()
                             diff = target_visual_diff(_af, fresh, _cmd, mapper)
                             threshold = max(_thr, 0.10) if _cmd.name in {"click", "move", "scroll", "drag"} else _thr
+                            timing("画面校验", check_start, action=_cmd.name, frame_id=fresh.seq,
+                                   diff=round(diff, 4), threshold=threshold, accepted=diff <= threshold)
                             if diff > threshold:
                                 return False, "stale_frame"
                             return True, ""
@@ -1329,7 +1410,17 @@ class StreamRuntime:
                         )
                     else:
                         res = executor.execute(cmd, mapper)
+                    # Unknown outcomes are treated as possibly dispatched. Only
+                    # explicit pre-dispatch rejection (or the frame barrier)
+                    # proves it is safe to consider a new task attempt.
+                    if not (res.get("dispatched") is False or
+                            (res.get("stale") and not res.get("grant_denied"))):
+                        may_have_dispatched = True
+                    else:
+                        may_have_dispatched = previously_dispatched
                     res.setdefault("step", _step)
+                    timing("动作结束", action_start, action=cmd.name, ok=bool(res.get("ok")),
+                           stale=bool(res.get("stale")), frame_id=cmd.frame_id)
                     if cmd.name in GUI_ACTIONS:
                         action_failed = not bool(res.get("ok"))
                         if not action_failed:
@@ -1337,28 +1428,37 @@ class StreamRuntime:
                     res["frame_id"] = cmd.frame_id
                     results.append(res)
                     self._emit("action.result", task_id=task_id, **res)
-                    if res.get("denied") and not res.get("stale"):
+                    if res.get("approval_stale"):
+                        self._emit("action.rejected", task_id=task_id, step=_step,
+                                   name=cmd.name, raw=cmd.raw, reason="stale_frame")
+                    recoverable = (res.get("recoverable") is True and
+                                   res.get("dispatched") is False and
+                                   not res.get("grant_denied"))
+                    if res.get("grant_denied") or (res.get("denied") and
+                            not res.get("stale") and not recoverable):
                         denied_reason = str(res.get("detail") or "操作未获授权")
                         terminated = True
-                    if res.get("stale"):
+                    if res.get("stale") or recoverable:
                         # Stop this model stream. Its remaining coordinates
                         # refer to the old screen and must never be dispatched.
                         terminated = True
-                    if res.get("stale"):
+                    if res.get("stale") or recoverable:
                         # C08：界面已变化，拒绝旧坐标并重新观察后再继续
                         self._emit("action.rejected", task_id=task_id, step=_step,
                                    name=cmd.name, raw=cmd.raw,
                                    reason=res.get("detail") or "stale_frame")
-                        frame = grab(f"step{_step}-restale")
-                        mapper = self._mapper(frame)
-                        barrier_seq = frame.seq
                     history_lines.append(
                         f"step {_step}: {cmd.raw} → {'成功' if res.get('ok') else '失败'} {res.get('detail', '')}".rstrip())
                     # 观察屏障：GUI 动作产生界面变化后重新观察，使后续动作关联新 frame_id
                     if res.get("gui") and res.get("ok") and not self._cancel.is_set():
-                        frame = grab(f"step{_step}-post")
-                        mapper = self._mapper(frame)
-                        barrier_seq = frame.seq
+                        if browser_task or (not self.cfg.mock and not self.cfg.reflect):
+                            if browser_task and launch:
+                                launch_attempts[launch] = launch_attempts.get(launch, 0) + 1
+                            terminated = True
+                        else:
+                            frame = grab(f"step{_step}-post")
+                            mapper = self._mapper(frame)
+                            barrier_seq = frame.seq
 
                 def on_token(delta: str, _step=steps) -> None:
                     nonlocal terminated
@@ -1372,16 +1472,21 @@ class StreamRuntime:
                             parser._buf = ""  # 异常/终止流不 flush 未确认残余命令
                             break
 
+                loop_reason = ""
+                from rivulet.stream.interruptible import visual_stream
                 resp, _egress_meta = self._egress_call(
                     task_id, llm, {"messages": messages, "max_tokens": self.cfg.max_tokens},
-                    lambda: llm.stream(messages, on_token=on_token,
-                                       interrupt_event=self._interrupt,
-                                       max_tokens=self.cfg.max_tokens),
+                    lambda: visual_stream(llm, messages, on_token=on_token,
+                                          interrupt_event=self._interrupt,
+                                          cancel_token=self._current_cancel_token,
+                                          max_tokens=self.cfg.max_tokens,
+                                          timeout_s=self.cfg.visual_output_timeout_s,
+                                          step_finished=lambda: terminated),
                     cancel_token=self._current_cancel_token)
                 # 仅正常结束的流才解析残余未换行文本；取消/中断/失败流直接丢弃残余
                 clean_stream = (not self._cancel.is_set() and not terminated
                                 and not getattr(resp, "failed", False)
-                                and getattr(resp, "stop_reason", "") != "interrupted")
+                                and getattr(resp, "stop_reason", "") not in {"interrupted", "length"})
                 if clean_stream:
                     for cmd in parser.flush():
                         handle(cmd)
@@ -1399,12 +1504,18 @@ class StreamRuntime:
 
                 if self._cancel.is_set() or getattr(resp, "stop_reason", "") == "interrupted":
                     status = "stopped"
+                    stop_reason = "user_stopped" if self._cancel.is_set() else "model_interrupted"
                     summary = "任务已被停止"
                     break
                 if getattr(resp, "failed", False):
                     status = "error"
+                    stop_reason = getattr(resp, "stop_reason", "") or "model_error"
                     error = str(resp.error or "LLM 调用失败")
                     summary = f"模型调用失败: {error}"
+                    break
+                if resp.stop_reason == "length" and not terminated:
+                    status, stop_reason = "incomplete", "truncated_output"
+                    summary = "模型输出达到长度上限，未获得完整的下一步指令。"
                     break
 
                 if operation_limit_hit:
@@ -1413,19 +1524,96 @@ class StreamRuntime:
                     break
                 if denied_reason:
                     status = "incomplete"
+                    stop_reason = "authorization_denied"
                     summary = f"操作已拒绝，任务已停止。{denied_reason}"
                     break
+                if st.get("stop"):
+                    status, stop_reason, summary = "incomplete", "agent_stopped", st["stop"]
+                    break
+                if loop_reason:
+                    status, stop_reason, summary = "incomplete", "browser_loop", loop_reason
+                    break
                 content = resp.content or "".join(assistant_chunks)
+                if terminated and step_action_lines:
+                    content = "\n".join(step_action_lines)
+                if not step_action_lines or (not st["done"] and all(r.get("name") == "say" for r in results)):
+                    empty_turns += 1
+                    if empty_turns >= 3:
+                        status, stop_reason = "incomplete", "no_action"
+                        summary = "连续三轮没有可执行动作或完成确认，已停止。"
+                        break
+                else:
+                    empty_turns = 0
+                if (st["done"] and not self.cfg.reflect and not action_failed
+                        and not parse_errors and not screen_unstable):
+                    status, stop_reason = "completed", "agent_done"
+                    summary = st["done_summary"] or "任务已完成"
+                    timing("确认完成", frame_id=before.seq)
+                    break
                 messages.append({"role": "assistant", "content": content})
 
                 # 动作后 settle + 抓取新帧（观察闭环）
                 any_gui = any(r.get("gui") for r in results)
                 if any_gui and self.cfg.settle_s > 0 and not self._cancel.is_set():
-                    time.sleep(self.cfg.settle_s)
+                    settle_start = time.monotonic()
+                    self._cancel.wait(self.cfg.settle_s)
+                    timing("等待界面稳定", settle_start)
+                    if self._cancel.is_set():
+                        status, stop_reason, summary = "stopped", "user_stopped", "任务已被停止"
+                        break
                 self._set_state(S_OBSERVING, task_id, step=steps, label="post")
-                new_frame = grab(f"step{steps}")
+                stale = any(r.get("stale") for r in results)
+                if not any_gui and results and results[-1].get("name") == "screenshot":
+                    new_frame = frame
+                else:
+                    new_frame = grab(f"step{steps}")
+                if browser_task and any_gui and "key|keys=enter" in step_sigs_this:
+                    # A redirect can briefly show a login page before the inbox.
+                    # Wait for the first stable pair, with a short upper bound.
+                    navigation_start = time.monotonic()
+                    for sample in range(5):
+                        if self._cancel.wait(0.2):
+                            break
+                        current = grab(f"step{steps}-navigation{sample}", emit=False)
+                        change = visual_diff_ratio(new_frame, current)
+                        new_frame = current
+                        if change <= 0.015:
+                            break
+                    timing("页面加载观察", navigation_start, frame_id=new_frame.seq)
+                    self._emit("frame", **new_frame.meta())
+                if stale or screen_unstable:
+                    # A transient overlay can disappear between the model's
+                    # screenshot and the dispatch check. Replan only from a
+                    # settled view, never replay the rejected input.
+                    stable = 0
+                    for sample in range(10):
+                        if self._cancel.wait(0.25):
+                            break
+                        current = grab(f"step{steps}-settle{sample}", emit=False)
+                        change = visual_diff_ratio(new_frame, current)
+                        stable = stable + 1 if change <= 0.03 else 0
+                        new_frame = current
+                        if stable >= 2:
+                            break
+                    raw_event("screen_settle", step=steps, stable=stable >= 2,
+                              frame_id=new_frame.seq)
+                    screen_unstable = stable < 2
+                    if self._cancel.is_set():
+                        status, stop_reason, summary = "stopped", "user_stopped", "任务已被停止"
+                        break
+                    self._emit("frame", **new_frame.meta())
                 diff = visual_diff_ratio(before, new_frame)
                 frame = new_frame
+                timing("步骤结束", step_start, frame_id=frame.seq, change=round(diff, 4))
+                if (not any_gui and not st["done"] and diff < 0.01
+                        and any(r.get("name") in {"wait", "screenshot"} for r in results)):
+                    unchanged_observations += 1
+                    if unchanged_observations >= 4:
+                        status, stop_reason = "incomplete", "no_progress"
+                        summary = "连续四次等待或观察后画面仍未变化，已停止。"
+                        break
+                else:
+                    unchanged_observations = 0
 
                 # 循环检测（只统计有副作用的动作签名）
                 sigs_this = "|".join(step_sigs_this)
@@ -1438,6 +1626,13 @@ class StreamRuntime:
                             "请换一种思路，或说明无法继续的原因。")
                     self._emit("cycle.detected", task_id=task_id, step=steps, period=cycle)
 
+                if stale:
+                    note += ("执行前画面发生变化，上一动作没有发送。请从最新画面重新定位目标。"
+                             "不要重复关闭截图工具或处理无关通知。")
+                    if screen_unstable:
+                        note += "画面仍在变化，请只输出 wait 1 等待稳定。"
+                if st["done"] and screen_unstable:
+                    note += "画面仍在变化，待稳定后重新确认任务状态。"
                 if st["done"] and not action_failed:
                     claimed_done = True
                     claimed_summary = st["done_summary"] or claimed_summary
@@ -1449,20 +1644,42 @@ class StreamRuntime:
                     {"type": "text", "text": obs_text},
                     {"type": "image_url", "image_url": {"url": frame.data_uri()}},
                 ]})
+                if st["done"] and screen_unstable:
+                    continue
 
-                if any(r.get("stale") for r in results):
+                recoverable_results = [r for r in results if r.get("stale") or
+                                       (r.get("recoverable") is True and
+                                        r.get("dispatched") is False)]
+                if recoverable_results:
                     stale_retries += 1
                     if stale_retries >= 3:
                         status = "incomplete"
-                        summary = "屏幕连续变化，无法核验动作。请稳定目标窗口后重试。"
+                        stop_reason = "recoverable_retry_limit"
+                        retry_safe = not may_have_dispatched
+                        if stale:
+                            summary = ("连续三次在执行前检测到画面变化，已停止。"
+                                       "最后一项动作未发送，之前的操作可能已生效。")
+                        else:
+                            summary = ("连续无法执行或核验普通动作，任务已停止。" +
+                                       str(recoverable_results[-1].get("detail") or "请检查目标窗口。"))
                         break
                     messages.append({"role": "user", "content":
-                        "上一动作因画面变化未执行。请根据最新截图重新定位目标，再决定下一步。"})
+                        "上一动作未执行。请阅读动作结果中的具体原因，根据最新截图重新观察，"
+                        "在原任务授权范围内选择允许的替代动作。该动作之后的指令均未执行。"
+                        "授权撤销或敏感操作不得绕过。"})
                     self._emit("action.rejected", task_id=task_id, step=steps,
                                reason="stale_frame_retry")
                     continue
                 if any(r.get("gui") and r.get("ok") for r in results):
                     stale_retries = 0
+                if cycle and any_gui and diff < 0.01:
+                    repeated_cycles += 1
+                    if repeated_cycles >= 2:
+                        status, stop_reason = "incomplete", "action_loop"
+                        summary = "连续检测到重复操作，已停止。请查看最后一次观察结果。"
+                        break
+                elif any(r.get("gui") and r.get("ok") for r in results):
+                    repeated_cycles = 0
 
                 if st["done"] and parse_errors:
                     status = "incomplete"
@@ -1487,13 +1704,13 @@ class StreamRuntime:
                 if not step_action_lines and content.strip() and not st["says"]:
                     messages.append({"role": "user", "content":
                         "本轮没有执行任何有效动作。请使用逐行 DSL 输出动作，例如 key ctrl+l、"
-                        "type \"https://huggingface.co\"、key enter。"
+                        "type \"https://huggingface.co\"、key enter。每次只输出一条。"
                         "观察结果后用 done \"实际结果\" 结束。不要输出 XML 或工具调用标记。"})
                     self._emit("action.rejected", task_id=task_id, step=steps,
                                reason="invalid_action_format" if parse_errors else "no_action")
                     continue
 
-                need_reflect = bool(st["done"] or cycle or burst >= self.cfg.fast_burst_steps)
+                need_reflect = bool(st["done"] or (cycle and self.cfg.reflect))
                 if not need_reflect:
                     continue
 
@@ -1511,7 +1728,6 @@ class StreamRuntime:
                     if decision["task_completed"] and not claimed_done:
                         messages.append({"role": "user", "content":
                             "请确认目标状态后明确输出 done \"实际结果\"，否则继续执行。"})
-                        burst = 0
                         continue
                     if decision["task_completed"]:
                         status = "completed"
@@ -1521,7 +1737,6 @@ class StreamRuntime:
                         nxt = decision["next_instruction"] or "请重新观察屏幕并继续完成任务。"
                         messages.append({"role": "user", "content":
                                          f"[慢思考指示] 任务尚未完成：{decision['summary']}。下一步：{nxt}"})
-                        burst = 0
                         claimed_done = False
                         claimed_summary = ""
                         continue
@@ -1536,11 +1751,6 @@ class StreamRuntime:
                     summary = claimed_summary or ("任务完成（反思轮数用尽，未经慢思考验证）"
                                                   if self.cfg.reflect else "任务完成（未启用慢思考验证）")
                     break
-                if cycle:
-                    status = "incomplete"
-                    summary = f"检测到动作循环（周期 {cycle}），已停止"
-                    break
-                burst = 0  # 快跑达到 burst 上限但未启用反思：继续快循环直到 max_steps
 
             else:
                 # while 正常退出：达到 max_steps 或 cancel
@@ -1580,7 +1790,9 @@ class StreamRuntime:
             summary = summary or "任务结束"
         if unverified:
             self._emit("task.unverified", task_id=task_id, summary=summary)
-        self._finish(item, status, summary, steps, started, error=error)
+        self._finish(item, status, summary, steps, started, error=error,
+                     retry_safe=retry_safe, dispatched=may_have_dispatched,
+                     stop_reason=stop_reason)
 
     def _reflect(self, goal: str, history_lines: List[str], claimed_done: bool,
                  claimed_summary: str, steps: int, frame: ScreenFrame, note: str,
@@ -1596,9 +1808,12 @@ class StreamRuntime:
             ]},
         ]
         try:
+            from rivulet.stream.interruptible import visual_reflect
             resp, _egress_meta = self._egress_call(
                 str((self._current or {}).get("id", "")), llm, {"messages": msgs},
-                lambda: llm.reflect(msgs),
+                lambda: visual_reflect(llm, msgs, interrupt_event=self._interrupt,
+                                       cancel_token=self._current_cancel_token,
+                                       timeout_s=self.cfg.visual_output_timeout_s),
                 cancel_token=self._current_cancel_token)
         except Exception as e:
             return {"task_completed": False, "should_continue": False,

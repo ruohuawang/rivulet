@@ -140,6 +140,7 @@ class DaemonConnector:
         self.env = env
         self.spawned_proc: Optional[subprocess.Popen] = None
         self._spawned_start_identity: str = ""
+        self._replacement_attempted = False
 
     def _read_info_raw(self) -> Optional[dict]:
         path = daemon_info_path(self.workspace)
@@ -223,15 +224,88 @@ class DaemonConnector:
         except Exception as e:
             raise DaemonConnectionError(f"daemon 不可达: {type(e).__name__}: {e}") from e
 
+    def _verified_or_reconnect(self, client: DaemonClient) -> DaemonClient:
+        """Reuse only the matching program version; replace idle capable daemons safely."""
+        from rivulet import __version__
+        status = client.status()
+        actual = status.get("rivulet_version")
+        if actual == __version__:
+            return client
+        guidance = ("请先在旧版中结束任务并停止后台服务，再重新打开当前版本 Rivulet。"
+                    "也可使用旧版的 desktop --daemon-shutdown 显式停止后台。")
+        if self._replacement_attempted:
+            raise DaemonProtocolError(f"启动后仍连接到后台 {actual or '未知版本'}，"
+                                      f"当前程序为 {__version__}。{guidance}")
+        if (status.get("busy") is not False or status.get("queue") != 0
+                or status.get("current") or status.get("state") != "idle"):
+            raise DaemonProtocolError(f"后台版本 {actual or '未知'} 与当前版本 {__version__} 不一致，"
+                                      f"后台仍有任务或状态未确认。{guidance}")
+        self._replacement_attempted = True
+        try:
+            if status.get("idle_shutdown_protocol") == 1:
+                result = client.shutdown_if_idle()
+            else:
+                if actual not in {"1.0.1", "1.0.2", "1.0.3"}:
+                    raise DaemonProtocolError(f"旧后台版本 {actual or '未知'} 不支持自动切换。{guidance}")
+                # Legacy daemons have no atomic idle-shutdown endpoint. Check
+                # both execution systems and enabled intents before requesting
+                # their normal shutdown. Unknown or paginated state fails closed.
+                self._check_legacy_idle(client, status, guidance)
+                code, result = client.shutdown_result(timeout=10.0)
+                if code != 200 or not result.get("completed", result.get("ok", False)):
+                    raise DaemonProtocolError("旧后台尚未完成关闭，请稍后重新打开 Rivulet。")
+                result = {"accepted": True}
+        except DaemonProtocolError:
+            raise
+        except Exception as exc:
+            raise DaemonProtocolError(f"无法安全切换旧后台：{exc}。{guidance}") from exc
+        if not result.get("accepted"):
+            raise DaemonProtocolError(f"后台仍有任务，已保留旧后台。{guidance}")
+        deadline = time.monotonic() + self.timeout_s
+        while time.monotonic() < deadline:
+            info = self._read_info_raw()
+            if info is None or (info.get("pid"), info.get("token")) != (status.get("daemon_pid"), client.token):
+                return self.connect()
+            time.sleep(0.05)
+        raise DaemonConnectionError("旧后台正在安全关闭，请稍后重新打开 Rivulet。")
+
+    def _check_legacy_idle(self, client: DaemonClient, status: dict, guidance: str) -> None:
+        """Best-effort check for old daemons without atomic idle shutdown.
+
+        A legacy server cannot reserve idle state. Never proceed when V3 state
+        is unavailable, incomplete, or has work that could start on its own.
+        """
+        terminal = {"COMPLETED", "FAILED", "CANCELLED", "CANCELED"}
+        tasks = client.v3_get("tasks", query={"limit": 200})
+        intents = client.v3_get("intents", query={"limit": 200})
+        for page in (tasks, intents):
+            items = page.get("items")
+            if not isinstance(items, list) or page.get("total") != len(items):
+                raise DaemonProtocolError(f"无法确认旧后台的全部任务状态。{guidance}")
+        if (any(str(t.get("state", "")).upper() not in terminal for t in tasks["items"])
+                or any(t.get("enabled") not in (False, 0) for t in intents["items"])):
+            raise DaemonProtocolError(f"旧后台仍有任务或启用的自动意图，已保留后台。{guidance}")
+        fresh = client.status()
+        identity = self._read_info_raw() or {}
+        if (fresh.get("rivulet_version") != status.get("rivulet_version")
+                or fresh.get("daemon_pid") != status.get("daemon_pid")
+                or identity.get("pid") != status.get("daemon_pid")
+                or identity.get("token") != client.token
+                or fresh.get("state") != "idle" or fresh.get("busy") is not False
+                or fresh.get("queue") != 0 or fresh.get("current")):
+            raise DaemonProtocolError(f"旧后台状态已变化，已保留后台。{guidance}")
+
     def connect(self) -> DaemonClient:
         deadline = time.time() + self.timeout_s
         existing = self._client_from_info()
         if existing is not None:
             try:
                 self._validate(existing)
-                return existing
+                return self._verified_or_reconnect(existing)
             except DaemonAuthError:
                 raise  # 认证失败/伪造目标：禁止回退与接管
+            except DaemonProtocolError:
+                raise
             except DaemonConnectionError:
                 info = self._read_info_raw()
                 state, detail = self._owner_state(info)
@@ -245,7 +319,7 @@ class DaemonConnector:
                             winner = self._client_from_info()
                             if winner is not None:
                                 self._validate(winner)
-                                return winner
+                                return self._verified_or_reconnect(winner)
                             raise DaemonConnectionError(
                                 f"陈旧发现文件恢复未完成（租约竞争或状态变化: {detail}）")
                 else:
@@ -254,8 +328,10 @@ class DaemonConnector:
                         time.sleep(0.05)
                         try:
                             self._validate(existing)
-                            return existing
+                            return self._verified_or_reconnect(existing)
                         except DaemonAuthError:
+                            raise
+                        except DaemonProtocolError:
                             raise
                         except DaemonConnectionError:
                             continue
@@ -284,8 +360,10 @@ class DaemonConnector:
                             cur_ident = process_start_identity(proc.pid)
                             if old_ident and cur_ident and old_ident != cur_ident:
                                 raise DaemonConnectionError("新启动 daemon PID 复用，拒绝连接")
-                        return client
+                        return self._verified_or_reconnect(client)
                     except DaemonAuthError:
+                        raise
+                    except DaemonProtocolError:
                         raise
                     except DaemonConnectionError:
                         if info_path.exists():
@@ -303,7 +381,7 @@ class DaemonConnector:
                     client = self._client_from_info()
                     if client is not None:
                         self._validate(client)
-                        return client
+                        return self._verified_or_reconnect(client)
                 raise DaemonStartError(
                     f"daemon 进程提前退出（exit={proc.returncode}），无可用执行权")
             time.sleep(0.03)

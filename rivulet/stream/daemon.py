@@ -169,12 +169,14 @@ class DaemonServer:
             auth_token=self.token, approvals=self.approval_queue,
             desktop_authority=self.desktop_authority,
             tasks_provider=self.tasks, shutdown_callback=self.stop,
+            idle_shutdown_callback=self.shutdown_if_idle,
             v3_api=(self.v3.api if self.v3 is not None else None),
         )
         self._stop_event = threading.Event()
         self._stop_lock = threading.Lock()
         self._stop_done = threading.Event()
         self._started = False
+        self._hotkey_stop = None
 
     def _on_event(self, ev: dict) -> None:
         typ = ev.get("type")
@@ -194,7 +196,7 @@ class DaemonServer:
                 if typ == "task.done":
                     s = str(data.get("status") or "done")
                     # 运行时完成态可能是 completed；对外统一为 done（与投影一致）
-                    status = s if s in ("unverified", "stopped", "error") else "done"
+                    status = "done" if s == "completed" else s
                 elif typ == "task.stopped":
                     status = "stopped"
                 elif typ == "task.error":
@@ -203,10 +205,40 @@ class DaemonServer:
                     status = "unverified"
                 rec["status"] = status
                 rec["summary"] = data.get("summary", "")
+                rec["stop_reason"] = data.get("stop_reason", "")
 
     def tasks(self) -> list:
         with self._tasks_lock:
             return [dict(v) for v in self._tasks.values()]
+
+    def shutdown_if_idle(self) -> dict:
+        """Reserve both execution paths before stopping. Never cancel active work."""
+        if not self.runtime.reserve_idle_shutdown():
+            return {"accepted": False, "completed": False, "reason": "Stream task is active or queued"}
+        if self.v3 is not None:
+            try:
+                reserved = self.v3.scheduler.reserve_idle_shutdown()
+            except Exception:
+                self.runtime.release_idle_shutdown()
+                raise
+            if not reserved:
+                self.runtime.release_idle_shutdown()
+                return {"accepted": False, "completed": False, "reason": "V3 task is active or queued"}
+        result = self.stop()
+        return {"accepted": True, **result.asdict()}
+
+    def emergency_stop(self) -> None:
+        """Cancel the desktop stream and request checkpoints for active V3 runs."""
+        self.runtime.cancel("emergency_stop")
+        if self.v3 is not None:
+            scheduler = self.v3.scheduler
+            with scheduler._cond:
+                controls = list(scheduler._controls.values())
+            for control in controls:
+                try:
+                    control.request_pause()
+                except Exception:
+                    pass
 
     def start(self) -> "DaemonServer":
         """H01：Daemon 启动事务 — runtime → V3 → HTTP server → 最后发布 ready 发现文件。
@@ -329,6 +361,14 @@ class DaemonServer:
             except Exception:
                 pass
             self.approval_queue.close()
+            if self._hotkey_stop is not None:
+                try:
+                    self._hotkey_stop()
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Failed to unregister emergency hotkey")
+                finally:
+                    self._hotkey_stop = None
             try:
                 daemon_info_path(self.workspace).unlink()
             except OSError:
@@ -405,6 +445,14 @@ class DaemonClient:
 
     def status(self) -> dict:
         return self._req("GET", "/v1/status")
+
+    def shutdown_if_idle(self) -> dict:
+        try:
+            return self._req("POST", "/v1/shutdown-if-idle", {}, timeout=15.0)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 409:
+                return {"accepted": False, "completed": False}
+            raise
 
     @property
     def daemon_pid(self) -> Optional[int]:

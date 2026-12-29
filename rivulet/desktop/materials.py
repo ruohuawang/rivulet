@@ -1,6 +1,6 @@
 """Jade Glass 材质层查询与 Qt 材质辅助（B 包稳定入口）。
 
-唯一数据源：`generated_design_tokens.py` 的 `materials` 组；
+唯一数据源：`design/tokens.json` 的 `materials` 组；
 本模块建立在 `rivulet.desktop.theme` 之上，避免各处重复解析层级参数。
 
 层级约定：

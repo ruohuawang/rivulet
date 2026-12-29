@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import requests
-from rivulet.raw_history import raw_event, trace_agent_execution, trace_model_call
+from rivulet.raw_history import raw_event, trace_agent_execution, trace_model_call, timing
 
 # ─── LLM 数据类型 ───────────────────────────────────────────────────────
 
@@ -661,17 +661,23 @@ class LLMClient:
         if not self.config.inner_mode:
             hdrs.setdefault("Content-Type", "application/json")
         request_id = f"{uuid.uuid4().hex[:16]}-a{attempt}"
+        started = time.monotonic()
+        timing("模型请求", http_request_id=request_id, attempt=attempt, stream=stream,
+               messages=len(payload.get("messages", [])))
         raw_event("model_request", http_request_id=request_id, model=self.config.model,
                   attempt=attempt, body=payload)
         resp, _meta = gt.send(
             task_id=str(ctx.get("task_id") or "model-call"),
             request_id=request_id,
             payload=payload, endpoint=url, provider=self.config.model,
-            method="POST", headers=hdrs, timeout=self.config.timeout,
+            method="POST", headers=hdrs,
+            timeout=min(float(self.config.timeout), float(ctx.get("visual_timeout_s") or self.config.timeout)),
             stream=bool(stream), run_id=str(ctx.get("run_id") or ""),
             attempt=int(attempt), cancel_token=ctx.get("cancel_token"),
         )
-        raw_event("model_http_status", http_request_id=request_id, status=resp.status_code)
+        raw_event("model_http_status", http_request_id=request_id, status=resp.status_code,
+                  elapsed_s=round(time.monotonic() - started, 3))
+        timing("HTTP 响应", started, http_request_id=request_id, status=resp.status_code)
         if resp.status_code != 200:
             # Error bodies sometimes echo credentials. Never record headers.
             try:
@@ -684,6 +690,7 @@ class LLMClient:
             except Exception:
                 raw_event("model_http_error", http_request_id=request_id, body_unavailable=True)
         resp._rivulet_raw_request_id = request_id
+        resp._rivulet_request_start = started
         return resp
 
     def _payload(self, messages, tools, temperature, max_tokens, stream=False):
@@ -752,7 +759,17 @@ class LLMClient:
             if resp.status_code >= 500:
                 last_err = f"HTTP {resp.status_code}"
                 if attempt < self.config.max_retries - 1:
-                    resp.close(); time.sleep(self.config.retry_delay * (attempt + 1)); continue
+                    resp.close()
+                    delay = self.config.retry_delay * (attempt + 1)
+                    retry_start = time.monotonic()
+                    timing("模型重试等待", status=resp.status_code, delay_ms=round(delay * 1000))
+                    if interrupt_event is not None:
+                        if interrupt_event.wait(delay):
+                            return LLMResponse(stop_reason="interrupted")
+                    else:
+                        time.sleep(delay)
+                    timing("模型重试等待结束", retry_start, status=resp.status_code)
+                    continue
                 resp.close(); return LLMResponse(error=last_err, stop_reason="error")
             if resp.status_code != 200:
                 sc = resp.status_code
@@ -761,6 +778,9 @@ class LLMClient:
                 return LLMResponse(error=f"HTTP {sc}{suffix}", stop_reason="error")
             break
         parts, reasoning_parts, tc_map, usage, stop = [], [], {}, {}, ""
+        request_id = getattr(resp, "_rivulet_raw_request_id", None)
+        request_start = getattr(resp, "_rivulet_request_start", time.monotonic())
+        first_line = True
         resp.encoding = "utf-8"  # 显式指定 UTF-8，防止 iter_lines 默认用 Latin-1 解码导致乱码
         try:
             for line in resp.iter_lines(decode_unicode=True):
@@ -769,6 +789,9 @@ class LLMClient:
                     stop = "interrupted"
                     break
                 if line:
+                    if first_line:
+                        timing("首个流式数据行", request_start, http_request_id=request_id)
+                        first_line = False
                     raw_event("model_stream_line", http_request_id=getattr(resp, "_rivulet_raw_request_id", None), line=line)
                 if not line or not line.startswith("data: "): continue
                 ds = line[6:].strip()
@@ -784,8 +807,12 @@ class LLMClient:
                         # 推理内容不注入 on_token 流，避免与正式回答混淆
                     content = d.get("content", "")
                     if content:
+                        if not parts:
+                            timing("首个正文片段", request_start, http_request_id=request_id)
                         parts.append(content)
-                        if on_token: on_token(content)
+                        if on_token and on_token(content) is False:
+                            stop = "step_finished"
+                            break
                     if d.get("tool_calls"):
                         for tcd in d["tool_calls"]:
                             idx = tcd.get("index", 0)
@@ -1167,6 +1194,15 @@ class AgentLoop:
                             result = self._dispatch_with_history(tc, args)
                         raw_event("tool_result", tool_call_id=tc.id, result=result)
                         full.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+                        finish = getattr(self, "terminal_tool_answer", None)
+                        if finish is not None:
+                            answer = finish(tc.name, result)
+                            if answer:
+                                if self.on_token:
+                                    self.on_token(answer)
+                                full.append({"role": "assistant", "content": answer})
+                                return LoopResult(content=answer, messages=full,
+                                                  turns_used=budget.used, stop_reason="stop")
                 continue
             full.append({"role": "assistant", "content": resp.content})
             # ── steer 注入点 B：停前检查（pi: 内层循环条件 pendingMessages.length > 0）──

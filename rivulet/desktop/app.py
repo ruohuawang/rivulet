@@ -396,12 +396,7 @@ class DesktopApp:
         self._daemon_connector = connector
         self._daemon_client = self._daemon_client or connector.connect()
         status = self._daemon_client.status()
-        if (status.get("desktop_cua_protocol") in (5, 6, 7, 8) and status.get("state") == "idle"
-                and not status.get("busy") and not status.get("queue")):
-            result = connector.shutdown(self._daemon_client)
-            if result.get("completed"):
-                self._daemon_client = connector.connect()
-                status = self._daemon_client.status()
+        self._emergency_hotkey_status = status.get("emergency_hotkey_status", "unavailable")
         require_desktop_cua_protocol(status)
         self._artifact_store = ArtifactStore(
             connector.workspace / "desktop" / "artifacts")
@@ -516,9 +511,9 @@ class DesktopApp:
         self._controller.on_permission = self._prompt_approval
 
         # 常驻入口菜单 → Action（以 Signal 连接，不覆盖私有方法）
-        self._chat_window.settingsRequested.connect(self._settings.show)
+        self._chat_window.settingsRequested.connect(self._open_settings)
         self._ambient.openWorkbenchRequested.connect(self._open_chat)
-        self._ambient.openSettingsRequested.connect(self._settings.show)
+        self._ambient.openSettingsRequested.connect(self._open_settings)
         self._ambient.observeToggleRequested.connect(self._toggle_observe)
         self._ambient.quitRequested.connect(self.stop)
 
@@ -535,7 +530,9 @@ class DesktopApp:
         self._workbench.grantRevokeRequested.connect(self._on_grant_revoked)
         from rivulet.cua_preferences import read_cua_preferences
         self._settings.set_cua_preferences(read_cua_preferences(self._state_file.parent.parent))
+        self._settings.set_emergency_hotkey_status(getattr(self, "_emergency_hotkey_status", "unavailable"))
         self._settings.cuaPreferencesChanged.connect(self._save_cua_preferences)
+        self._settings.blockedCombosChanged.connect(self._save_blocked_combos)
         self._settings.observationToggled.connect(self._on_observe_toggled)
         self._settings.alwaysOnTopToggled.connect(self._set_always_on_top)
         self._settings.themeChanged.connect(self._set_theme)
@@ -1068,14 +1065,36 @@ class DesktopApp:
             )
             self._on_approval_request(req)
 
+    def _open_settings(self):
+        self._settings.show()
+        self._settings.raise_()
+        client = getattr(self, "_daemon_client", None)
+        if client is not None:
+            def update(value, error, _):
+                status = "unavailable" if error else (value or {}).get("emergency_hotkey_status", "unavailable")
+                self._settings.set_emergency_hotkey_status(status)
+            self._ipc.submit("emergency-hotkey-status", client.status, update, control=True)
+
     def _save_cua_preferences(self, auto_approve: bool, max_steps: int) -> None:
         from rivulet.cua_preferences import save_cua_preferences
         try:
             save_cua_preferences(self._state_file.parent.parent, auto_approve=auto_approve,
                                  max_steps=max_steps)
             self._settings.set_status("CUA 权限与步骤设置已保存")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._settings.set_status(f"保存失败：{exc}")
+
+    def _save_blocked_combos(self, combos: list[str]) -> None:
+        from rivulet.cua_preferences import read_cua_preferences, save_cua_preferences
+        workspace = self._state_file.parent.parent
+        try:
+            prefs = read_cua_preferences(workspace)
+            save_cua_preferences(workspace, auto_approve=prefs["auto_approve"],
+                                 max_steps=prefs["max_steps"], blocked_combos=combos)
+            self._settings.set_status("CUA 禁止按键列表已保存")
+        except (OSError, ValueError) as exc:
+            self._settings.set_status(f"保存失败：{exc}")
+            self._settings.set_cua_preferences(read_cua_preferences(workspace))
 
     def _on_observe_toggled(self, enabled: bool):
         """主动观察开关：同步常驻入口状态并写入运行时热配置（默认关闭）。"""
@@ -1171,7 +1190,7 @@ class DesktopApp:
         if key == "chat":
             self._open_chat()
         elif key == "settings":
-            self._settings.show()
+            self._open_settings()
             self._settings.raise_()
             self._settings.activateWindow()
         elif key == "automation":

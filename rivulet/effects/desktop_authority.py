@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from rivulet.vision.desktop_actions import (
     DesktopActionReader, _normalize_kind, _SENSITIVE_RE, _command_text,
 )
+from rivulet.vision.key_policy import check_combo
 
 _EXTRA_LINK_RISK = re.compile(
     r"(?i)download|upload|subscribe|sign.?in|log.?in|register|authorize|"
@@ -53,6 +54,12 @@ class DesktopAuthority:
         self._grants = {}
         self._revoked = set()
         self._run_input = {}
+        self.key_preferences = lambda: {}
+
+    def check_key(self, cmd):
+        args = getattr(cmd, "args", {}) or {}
+        blocked = self.key_preferences().get("blocked_combos")
+        return check_combo(str(args.get("keys") or ""), blocked)
 
     def task_evidence(self, task_id, run_id):
         """Consent describes the task scope, independent of the first control.
@@ -107,11 +114,10 @@ class DesktopAuthority:
             return reject('当前授权仅支持普通单击')
         if kind == "type" and any(ord(c) < 32 for c in str(args.get("text") or "")):
             return reject('输入包含控制字符')
-        if kind == "key" and str(args.get("keys") or "").lower().strip() not in {
-                "enter", "tab", "esc", "escape", "up", "down", "left", "right",
-                "home", "end", "pageup", "pagedown", "ctrl+l", "ctrl+tab", "alt+tab", "win",
-                "ctrl+a", "ctrl+c", "ctrl+v", "space", "backspace", "f5", "win+r"}:
-            return reject('按键组合不在允许范围内')
+        if kind == "key":
+            _, reason = self.check_key(cmd)
+            if reason:
+                return reject(reason)
         try:
             provider = self.verifier.provider
             api = provider.win32
@@ -325,12 +331,10 @@ class VisualDesktopAuthority(DesktopAuthority):
             return reject("动作包含敏感操作信息")
         if kind == "type" and any(ord(c) < 32 for c in str(args.get("text") or "")):
             return reject("输入包含控制字符")
-        if kind == "key" and str(args.get("keys") or "").lower().strip() not in {
-                "enter", "tab", "esc", "escape", "up", "down", "left", "right",
-                "home", "end", "pageup", "pagedown", "ctrl+l", "ctrl+tab",
-                "alt+tab", "win", "ctrl+a", "ctrl+c", "ctrl+v", "space",
-                "backspace", "f5"}:
-            return reject("按键组合不在允许范围内")
+        if kind == "key":
+            _, reason = self.check_key(cmd)
+            if reason:
+                return reject(reason)
         snapshot = (kind,)
         return DesktopEvidence(str(task_id), str(run_id), (), "", "Windows 桌面", snapshot, True)
 

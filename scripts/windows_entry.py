@@ -2,6 +2,24 @@
 import sys
 
 
+def _shutdown_idle_daemon(connector, client):
+    """Only stop through the atomic idle protocol used by current daemons."""
+    import time
+    status = client.status()
+    if status.get("idle_shutdown_protocol") != 1:
+        raise RuntimeError("后台不支持安全空闲关闭，请先在旧版中结束任务并停止后台")
+    result = client.shutdown_if_idle()
+    if not result.get("accepted"):
+        raise RuntimeError("后台仍有任务，已保留后台")
+    deadline = time.monotonic() + connector.timeout_s
+    while time.monotonic() < deadline:
+        info = connector._read_info_raw()
+        if not info or info.get("pid") != client.daemon_pid or info.get("token") != client.token:
+            return
+        time.sleep(0.05)
+    raise RuntimeError("后台正在关闭，请稍后重试")
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["--dsh-orb"]:
@@ -27,9 +45,7 @@ def main():
                 if status.get("state") != "idle" or any(
                         t.get("status") not in terminal for t in existing.tasks()):
                     raise RuntimeError("Rivulet has an active task; retry after it finishes")
-                result = connector.shutdown(existing)
-                if not result.get("completed"):
-                    raise RuntimeError("Rivulet daemon did not shut down")
+                _shutdown_idle_daemon(connector, existing)
             client = connector.connect()
             import hashlib, os
             owner = connector.workspace / "desktop" / "dsh_bridge_owner.json"
@@ -54,11 +70,10 @@ def main():
                 return 1
             if client.status().get("state") != "idle":
                 return 2
-            result = connector.shutdown(client)
-            if result.get("completed"):
-                owner.unlink(missing_ok=True)
-                return 0
-        except (OSError, ValueError, KeyError):
+            _shutdown_idle_daemon(connector, client)
+            owner.unlink(missing_ok=True)
+            return 0
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
         return 1
     if args[:1] == ["--daemon-internal"]:

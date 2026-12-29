@@ -47,6 +47,12 @@ def test_orb_starts_at_screen_corner_and_bubble_is_non_interactive(tmp_path):
         assert bubble.isVisible()
         assert bubble.windowFlags() & Qt.WindowType.WindowTransparentForInput
         assert bubble.y() < orb.y()
+        assert orb.orb_rect().top() - bubble.geometry().bottom() == 5
+        rendered = bubble.grab().toImage()
+        assert rendered.pixelColor(rendered.width() // 2, 0).name() == "#72ad99"
+        orb._snap_to(True)
+        assert orb.orb_rect().top() - bubble.geometry().bottom() == 5
+        assert abs(orb.orb_rect().center().x() - bubble.geometry().center().x()) <= 1
         assert not bubble.timer.isActive()
         bubble.show_status(orb, "任务已停止", duration_ms=8000)
         assert bubble.timer.isActive()
@@ -88,14 +94,17 @@ def test_stale_frame_reobserves_before_dispatching_next_action():
     executor = StaleOnce()
     llm = MockStreamLLM(script=["click 10 20\nclick 30 40\n",
                                 "click 30 40\n", 'done "完成"\n'], chunk_delay=0)
+    screen = FakeScreen(seq_to_color={2: (0, 0, 0), 3: (0, 0, 0)})
     runtime = StreamRuntime(stream_config=StreamConfig(max_steps=5, settle_s=0,
                             save_frames=False, mock=True, reflect=False),
-                            llm=llm, executor=executor, screen_source=FakeScreen(),
+                            llm=llm, executor=executor, screen_source=screen,
                             auto_watch=False, egress_guard=make_offline_egress_guard())
     try:
         tid = runtime.submit("检查窗口")
         assert runtime.wait_for(tid, timeout=10)
         assert executor.calls == ["click", "click"]
+        frames = [e["data"] for e in runtime.recent_events() if e["type"] == "frame"]
+        assert any(f["label"] == "step1-settle3" for f in frames)
         assert runtime.status()["last_result"]["status"] == "completed"
         assert any(e["type"] == "action.rejected" and
                    e["data"].get("reason") == "stale_frame_retry"

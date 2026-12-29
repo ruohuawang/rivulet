@@ -144,13 +144,19 @@ class StreamServer:
                  auto_port: bool = True, auth_token: Optional[str] = None,
                  allow_screenshots: bool = True, *,
                  approvals=None, tasks_provider=None, shutdown_callback=None, desktop_authority=None,
-                 v3_api=None):
+                 v3_api=None, idle_shutdown_callback=None):
         self.runtime = runtime
         # C07：独立 daemon 的审批队列 / 任务投影 / 显式退出回调（可选）
         self.approvals = approvals
         self.desktop_authority = desktop_authority
         self.tasks_provider = tasks_provider
         self.shutdown_callback = shutdown_callback
+        self.idle_shutdown_callback = idle_shutdown_callback
+        self._v3_mutation_lock = threading.Lock()
+        self._v3_mutations_inflight = 0
+        self._replacement_reserved = False
+        self.emergency_hotkey_status = "unavailable"
+        self.emergency_hotkey_paused = lambda: False
         # V3.3：/v3/* HTTP/IPC 处理核心（可选，未装配时 /v3/* 返回 404）
         self.v3_api = v3_api
         self.host = _resolve_host(host)
@@ -248,9 +254,20 @@ class StreamServer:
                     return
                 hdrs = {k: v for k, v in self.headers.items()}
                 try:
-                    code, obj, extra = api.handle(
-                        method, u.path, query=parse_qs(u.query), body=body or {},
-                        headers=hdrs, token_ok=self._authorized(u))
+                    if method == "POST":
+                        with outer._v3_mutation_lock:
+                            if outer._replacement_reserved:
+                                self._send_json(409, {"error": "daemon is shutting down"})
+                                return
+                            outer._v3_mutations_inflight += 1
+                    try:
+                        code, obj, extra = api.handle(
+                            method, u.path, query=parse_qs(u.query), body=body or {},
+                            headers=hdrs, token_ok=self._authorized(u))
+                    finally:
+                        if method == "POST":
+                            with outer._v3_mutation_lock:
+                                outer._v3_mutations_inflight -= 1
                     extra = dict(extra or {})
                     extra.setdefault("Content-Security-Policy", V3API.csp_header())
                     self._send_json(code, obj, extra)
@@ -366,6 +383,11 @@ class StreamServer:
                     st = runtime.status()
                     st["daemon_pid"] = os.getpid()
                     st["rivulet_version"] = __version__
+                    if outer.idle_shutdown_callback is not None:
+                        st["idle_shutdown_protocol"] = 1
+                    st["emergency_hotkey_status"] = (
+                        "paused" if outer.emergency_hotkey_status == "registered"
+                        and outer.emergency_hotkey_paused() else outer.emergency_hotkey_status)
                     if outer.desktop_authority is not None:
                         from rivulet.stream.protocol import DESKTOP_CUA_PROTOCOL
                         st["desktop_cua_protocol"] = DESKTOP_CUA_PROTOCOL
@@ -514,6 +536,24 @@ class StreamServer:
                     ok = bool(outer.desktop_authority and outer.desktop_authority.revoke(
                         str(body.get("grant_id", ""))))
                     self._send_json(200 if ok else 404, {"ok": ok})
+                elif path == "/v1/shutdown-if-idle":
+                    if outer.idle_shutdown_callback is None:
+                        self._send_json(404, {"ok": False, "error": "unsupported"})
+                        return
+                    if not outer._v3_mutation_lock.acquire(blocking=False):
+                        self._send_json(409, {"ok": False, "reason": "V3 request in progress"})
+                        return
+                    try:
+                        if outer._v3_mutations_inflight:
+                            self._send_json(409, {"ok": False, "reason": "V3 request in progress"})
+                            return
+                        result = outer.idle_shutdown_callback()
+                        if result.get("accepted"):
+                            outer._replacement_reserved = True
+                        self._send_json(200 if result.get("completed") else 202 if result.get("accepted") else 409,
+                                        result)
+                    finally:
+                        outer._v3_mutation_lock.release()
                 elif path == "/v1/shutdown":
                     result = None
                     if outer.shutdown_callback is not None:

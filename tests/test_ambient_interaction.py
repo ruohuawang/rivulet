@@ -397,7 +397,7 @@ class TestAmbientClickDragKeyboardMultiScreenAndTheme(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             sf = Path(td) / "state.json"
             sf.write_text(json.dumps({"ambient_pos": [-1915, 980]}), encoding="utf-8")
-            with mock.patch.object(AmbientWindow, "_available_rect_for", side_effect=fake_av):
+            with mock.patch.object(AmbientWindow, "_available_rect_for", side_effect=fake_av), mock.patch.object(AmbientWindow, "_default_pos", return_value=QPoint(-1915, 980)):
                 aw = AmbientWindow(state_file=sf, clock=mc, auto_tick=False)
                 self.addCleanup(self._safe_close, aw)
                 aw.show()
@@ -528,13 +528,13 @@ class TestRealDaemonToUiClosedLoop(unittest.TestCase):
         from rivulet.desktop.daemon_bridge import DaemonConnector
         from rivulet.stream.daemon import DaemonClient
         from tests.offline_guard import offline_bootstrap
-        from tests.test_v22_s14 import _offline_env, _stop, _wait_daemon
+        from tests.fakes.daemon import _offline_env, _stop, _wait_daemon
 
         with tempfile.TemporaryDirectory(prefix="of-daemon-ui-") as td:
             ws = Path(td)
             log = ws / "orb_states.jsonl"
             # 首步延迟 0.8s：保证 GUI 事件轮询稳定捕获 thinking/observing 再进入 acting/approval
-            script = json.dumps([{"delay": 0.8}, 'click 10 20\ndone "ok"\n'])
+            script = json.dumps([{"delay": 0.8}, 'click 10 20\n', 'done "ok"\n'])
             code = "\n".join([
                 offline_bootstrap(),
                 "import json, os",

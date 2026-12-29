@@ -119,13 +119,35 @@ class GuardedExecutor:
         if spec.action == "gui_input" and self.desktop_authority is None:
             return self._denied(cmd, "桌面任务授权服务不可用")
         if spec.action == "gui_input" and self.desktop_authority is not None:
+            from rivulet.vision.emergency_hotkey import is_paused
+            if is_paused():
+                return self._denied(cmd, "用户已启用 CUA 紧急停止，请按 Ctrl+Alt+Shift+F12 解除")
             authority = self.desktop_authority
             effective_run = str(run_id or task_id)
             if authority.is_task_revoked(task_id, effective_run):
                 return self._denied(cmd, "当前桌面任务授权已撤销")
+            from rivulet.vision.desktop_actions import _SENSITIVE_RE, _command_text
+            if _SENSITIVE_RE.search(_command_text(cmd)):
+                return self._denied(cmd, "动作包含敏感操作信息")
+            # Both visual and desktop authorities consult the same live settings.
+            if hasattr(authority, "check_key"):
+                authority.key_preferences = lambda: self.cua_preferences()
+                if cmd.name == "key":
+                    _, key_error = authority.check_key(cmd)
+                    if key_error:
+                        return {"ok": False, "action": cmd.raw, "name": cmd.name,
+                                "detail": key_error, "gui": False, "denied": False,
+                                "recoverable": True, "dispatched": False}
             diagnostics = []
             desktop_evidence = authority.inspect_session(
                 cmd, mapper, task_id, effective_run, diagnostics=diagnostics)
+            if desktop_evidence and task_goal and cmd.name in {"type", "key"}:
+                from rivulet.stream.browser_launch import browser_focus_error
+                mismatch = browser_focus_error(cmd, task_goal, desktop_evidence.snapshot)
+                if mismatch:
+                    return {"ok": False, "action": cmd.raw, "name": cmd.name,
+                            "detail": mismatch, "gui": False, "denied": False,
+                            "recoverable": True, "dispatched": False}
             desktop_grant = authority.task_grant(task_id, effective_run)
             if (desktop_grant is not None and desktop_grant.id in self._automatic_desktop_grants
                     and not self.cua_preferences().get("auto_approve", False)):
@@ -139,6 +161,14 @@ class GuardedExecutor:
                 req = replace(req, task_scope=authority.public_scope(task_evidence))
                 automatic = self.cua_preferences().get("auto_approve", False) is True
                 choice = "allow_task" if automatic else self._request_approval(req, cancel_token)
+                if not automatic and choice == "allow_task" and frame_check is not None:
+                    valid, _ = frame_check(frame_id, cmd)
+                    if not valid:
+                        # The human approved the earlier screen. Do not carry
+                        # that decision onto a changed screen by auto-retrying.
+                        result = self._denied(cmd, "stale_frame")
+                        result["approval_stale"] = True
+                        return result
                 if choice == "allow_task":
                     desktop_grant = authority.authorize(task_evidence, cid)
                     if desktop_grant is None:
@@ -159,6 +189,16 @@ class GuardedExecutor:
                 # Failed action checks must never reopen the task approval dialog.
                 reason = diagnostics[0] if diagnostics else "当前动作无法核验"
                 return self._denied(cmd, reason)
+            # The Windows text adapter uses Ctrl+V for non-ASCII input. Apply
+            # the same user policy before copying anything to the clipboard.
+            if cmd.name == "type" and not str(cmd.args.get("text", "")).isascii() and hasattr(authority, "check_key"):
+                from rivulet.stream.actions import ActionCommand
+                _, reason = authority.check_key(ActionCommand("key", {"keys": "ctrl+v"}, "key ctrl+v"))
+                if reason:
+                    return {"ok": False, "action": cmd.raw, "name": cmd.name,
+                            "detail": "当前非 ASCII 输入需要 Ctrl+V。" + reason,
+                            "gui": False, "denied": False, "recoverable": True,
+                            "dispatched": False}
             approval_id = self.permissions.approve(req, once=True, ttl_s=60)
         elif dec.effect != ALLOW:
             if not spec.approval_required:
@@ -203,6 +243,10 @@ class GuardedExecutor:
                     box["stale_reason"] = reason or "stale_frame"
                     return ToolResult(REJECTED, box["stale_reason"], {"stale": True})
             if desktop_grant is not None:
+                from rivulet.vision.emergency_hotkey import is_paused
+                if is_paused():
+                    box["stale_reason"] = "用户已启用 CUA 紧急停止"
+                    return ToolResult(REJECTED, box["stale_reason"], {"grant_denied": True})
                 if not self.desktop_authority.verify(
                         desktop_grant, desktop_evidence, cmd, mapper):
                     box["stale_reason"] = "桌面授权已撤销、过期或目标已变化"
@@ -240,6 +284,13 @@ class GuardedExecutor:
                            cancel_token: Optional[CancelToken]) -> str:
         """既有单次审批路径（allow_once / allow_task / deny）。"""
         req_id = uuid.uuid4().hex
-        return self.approval.request(
-            PermissionRequest(**{**req.__dict__, "request_id": req_id}),
-            cancel_token=cancel_token)
+        import time
+        from rivulet.raw_history import timing
+        started = time.monotonic()
+        timing("等待用户审批", action=req.action)
+        try:
+            return self.approval.request(
+                PermissionRequest(**{**req.__dict__, "request_id": req_id}),
+                cancel_token=cancel_token)
+        finally:
+            timing("审批等待结束", started, action=req.action)

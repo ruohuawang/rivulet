@@ -50,6 +50,10 @@ def test_raw_history_captures_provider_and_tools_without_headers(tmp_path, monke
     assert any(e['event'] == 'tool_result' and e['result'] == 'output' for e in events)
     ids = {e['model_call_id'] for e in events if e['event'] == 'model_request'}
     assert len(ids) == 2
+    timeline = (file.parent.parent / "timing" / file.name).read_text(encoding="utf-8")
+    assert "test-secret" not in timeline and "provider reasoning" not in timeline
+    times = [json.loads(line) for line in timeline.splitlines()]
+    assert any(r["phase"] == "首个正文片段" and r["duration_ms"] >= 0 for r in times)
 
 
 def test_agent_loop_records_actual_parallel_tool_dispatch(tmp_path, monkeypatch):

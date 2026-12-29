@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import threading
+import time
+from rivulet.raw_history import timing
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -92,12 +94,15 @@ class GuardedTransport:
             else (self.guard.sources_for(tid) if hasattr(self.guard, "sources_for") else []))
 
         # 1) 冻结最终序列化请求：此后只使用 raw，不再访问可变 payload
+        start = time.monotonic()
         raw = bytes(raw_bytes) if isinstance(raw_bytes, (bytes, bytearray)) else canonical_json_bytes(payload)
         dg = content_digest(raw)
         sc_dg = scope_digest_of(tuple(dict(a) for a in (atts or ())))
 
         # 2) 授权 + 原子准入（_admit 内部持久化 SENDING 并登记取消在途）
         # L02/G02：auto_authorize=False 且无预授权时直接拒绝，不得静默自动授权。
+        timing("请求编码", start, http_request_id=rid, bytes=len(raw))
+        start = time.monotonic()
         if auto_authorize:
             self.guard.authorize(
                 task_id=tid, request_id=rid, endpoint=ep, provider=prov,
@@ -109,11 +114,14 @@ class GuardedTransport:
             cancel_token=tok, method=method_u, scope_digest=sc_dg, raw_bytes=raw)
 
         # 3) 单次实际传输（allow_redirects=False、bytes 原样发送）
+        timing("外发授权", start, http_request_id=rid)
         hdrs = dict(headers or {})
         hdrs.setdefault("Content-Type", "application/json")
         try:
             with self._lock:
                 self.total_http_attempts += 1
+            start = time.monotonic()
+            timing("HTTP 发送", http_request_id=rid, attempt=attempt)
             resp = self.session.request(
                 method_u, ep, data=raw, headers=hdrs,
                 timeout=(self.default_timeout if timeout is None else timeout),
@@ -123,6 +131,7 @@ class GuardedTransport:
             self.guard._finish_cancel_admission(grant)
             raise
         except Exception as e:
+            timing("HTTP 传输失败", start, http_request_id=rid, error_type=type(e).__name__)
             self.guard._record_terminal(
                 rid, grant, "UNKNOWN", f"{type(e).__name__}: {str(e)[:120]}")
             raise EgressSendUnknownError(
@@ -130,6 +139,7 @@ class GuardedTransport:
 
         # 4) 收到 HTTP 响应即证明请求已离开本机（业务码非 200 也记 SENT）
         sc = int(getattr(resp, "status_code", 0) or 0)
+        timing("收到响应头", start, http_request_id=rid, status=sc)
         if 300 <= sc < 400:
             with self._lock:
                 self.blocked_redirects += 1

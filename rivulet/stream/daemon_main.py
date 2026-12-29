@@ -44,7 +44,7 @@ def _build_offline_server(workspace: Path, auth_token: Optional[str]) -> DaemonS
     sc.settle_s = 0.0
     raw_script = os.environ.get(
         "RIVULET_DAEMON_FAKE_SCRIPT",
-        json.dumps(['click 10 20\ndone "ok"\n']))
+        json.dumps(['click 10 20\n', 'done "ok"\n']))
     try:
         parsed = json.loads(raw_script)
         script = parsed if isinstance(parsed, list) else [parsed]
@@ -94,7 +94,30 @@ def main(argv=None) -> int:
         except (ValueError, OSError):
             pass
 
-    srv.serve_forever()
+    srv.start()
+    if os.name == "nt" and os.environ.get("RIVULET_DAEMON_FAKE") != "1":
+        try:
+            from rivulet.vision import emergency_hotkey
+            if emergency_hotkey.start(srv.emergency_stop):
+                srv._hotkey_stop = emergency_hotkey.stop
+                srv.server.emergency_hotkey_status = "registered"
+                srv.server.emergency_hotkey_paused = emergency_hotkey.is_paused
+            else:
+                srv.server.emergency_hotkey_status = "registration_failed"
+                import logging
+                logging.getLogger(__name__).warning("Emergency hotkey registration failed")
+        except Exception:
+            srv.server.emergency_hotkey_status = "registration_failed"
+            import logging
+            logging.getLogger(__name__).exception("Emergency hotkey registration failed")
+    try:
+        srv.serve_forever()
+    finally:
+        if srv._hotkey_stop is not None:
+            try:
+                srv._hotkey_stop()
+            finally:
+                srv._hotkey_stop = None
     return 0
 
 

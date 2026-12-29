@@ -67,6 +67,16 @@ class ChatComputer:
                     return
                 if key is not None:
                     seen.add(key)
+                if raw.get("type") == "state" and not cancel.is_set():
+                    phase = data.get("state")
+                    labels = {
+                        "observing": "正在观察屏幕…",
+                        "thinking": "正在等待视觉模型输出…",
+                        "acting": "正在执行桌面动作…",
+                        "reflecting": "正在验证任务结果…",
+                    }
+                    if phase in labels:
+                        notify(labels[phase])
                 if raw.get("type") == "task.done" and terminal is None:
                     if str(data.get("status", "")) in _TERMINAL:
                         terminal = dict(data)
@@ -82,7 +92,7 @@ class ChatComputer:
                         return json.dumps({"status": "failed", "summary": "电脑任务提交失败"})
                 except (OSError, RuntimeError, ValueError):
                     notify("连接中断，电脑任务状态待确认…")
-            if not cancel.is_set():
+            if not cancel.is_set() and label is None:
                 notify("电脑任务执行中…")
             next_query = time.monotonic()
             while True:

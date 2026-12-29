@@ -1,6 +1,6 @@
 """G1.1-R A 包：Windows 10 可用的自绘圆角窗口外壳与标题栏。
 
-窗口行为
+设计契约（docs/G1.1_R_CONTRACTS.md §1）：
 
 - 顶层窗口使用 ``FramelessWindowHint`` + ``WA_TranslucentBackground``；
 - 圆角由 ``QPainter`` 抗锯齿路径绘制，外边缘由 ``setMask`` 真实裁切，

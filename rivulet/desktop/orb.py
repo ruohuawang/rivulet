@@ -6,7 +6,7 @@
 错误过渡后冻结并停止 timer、减少动态显示静态关键帧、隐藏/最小化停止计时。
 
 G1.1 E 包（BrandOrb）增量：
-- 几何唯一真源 = ``generated_design_tokens.py`` 的 ``flow`` 组（本模块只读）；
+- 几何唯一真源 = ``design/tokens.json`` 的 ``flow`` 组（本模块只读）；
 - 规格公式集中在 ``flow_radius()``，``orb_radius()`` / ``orb_points()`` 全部转调它；
 - 新增 ``BrandOrbWidget``：IDE/工作台/助手头像用的小尺寸品牌标识
   （24–28 DIP），复用 ``FluidOrbWidget`` 的几何与状态机，不新建几何实现。
@@ -47,7 +47,7 @@ FILL_CENTER_ALPHA = 0.14
 FILL_EDGE_ALPHA = 0.10
 
 #: 品牌标识速度倍率（G1.1 合同 5：2.2x）。
-#: 优先读取 ``generated_design_tokens.py`` 的 ``flow.speedMultiplier``；该键尚未落到
+#: 优先读取 ``design/tokens.json`` 的 ``flow.speedMultiplier``；该键尚未落到
 #: tokens.json 时回退到合同冻结值 2.2（见「待接线事项」：请 A 包补齐该键）。
 FLOW_SPEED_MULTIPLIER = float(FLOW_TOKENS.get("speedMultiplier", 2.2))
 

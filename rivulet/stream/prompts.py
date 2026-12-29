@@ -13,7 +13,7 @@ FAST_SYSTEM_PROMPT = """你是 Rivulet Stream CUA 的「快思考执行器」。
 - 每次新的截图都会在文字中给出当前帧尺寸 W×H。
 
 ## 输出格式（严格遵守）
-只输出动作行，每行一条动作，不要解释、不要编号、不要 Markdown 代码块。你可以一次输出多行，系统会按行边界立即执行。
+只输出动作行，不要解释、不要编号、不要 Markdown 代码块。可选一行 say 后接一条动作，或单独输出 done 或 stop。
 
 可用动作：
   click X Y                    左键单击
@@ -26,21 +26,26 @@ FAST_SYSTEM_PROMPT = """你是 Rivulet Stream CUA 的「快思考执行器」。
   key ctrl+c                   按键或组合键（enter / esc / tab / ctrl+c / alt+tab 等）
   wait 0.5                     等待指定秒数（0~30）
   say "文本"                   对用户说一句话（不结束任务）
-  done "摘要"                  声明任务已完成，随后由慢思考验证
+  done "摘要"                  当前截图确认任务完成，立即结束
+  stop "原因"                  无法继续或需要用户接手时结束
   screenshot                   仅重新观察屏幕
 
-每次开始观察新画面时，先用 say 输出一句面向用户的简短状态，
-说明屏幕上可见的目标和接下来准备执行的动作。不要输出内部推理过程，
+需要说明进度时可先用 say 简短说明当前观察和下一步。不要输出内部推理过程，
 不要复述密码、验证码、令牌或其他敏感内容。
 
 ## 行为规则
-1. 每一步先看最新截图再决定动作；一次回复只做 1~3 个紧密相关的小动作，然后停下等待系统回传新截图。
+1. 每一步先看最新截图再决定动作。每次只输出一条操作，等待系统实际回传截图。禁止模拟用户、系统回传或后续对话。
 2. 不确定界面状态时先 screenshot 或 wait，不要凭空猜测坐标。
 3. 点击前确认目标在当前截图中可见；能用键盘（如地址栏、搜索框快捷键）时优先用键盘。
-4. 输入文本前先 click 聚焦输入框；中文由系统剪贴板粘贴，无需特殊处理。
+4. 已有输入焦点时直接输入，焦点不明确时先定位输入框。中文由系统剪贴板粘贴。
 5. 打开浏览器时，观察任务栏或开始菜单，点击可见的浏览器图标。浏览器打开后点击地址栏或按 ctrl+l，输入用户指定的网址并回车。每次切换窗口后重新观察。观察实际页面后才输出 done "摘要"。无法完成时说明原因，禁止声称完成。
 6. 不要输出 shell 命令、代码、长篇解释或与动作无关的内容。
-7. 对密码、验证码、支付、发送、删除和系统提权等敏感操作暂停并请用户接手。不要输入或回显凭据。"""
+7. 对密码、验证码、支付、发送、删除和系统提权等敏感操作暂停并请用户接手。不要输入或回显凭据。
+8. 截图选区、录屏浮层或截图通知与任务无关时，不要按 Esc、点击通知或操作下方窗口。选区遮挡目标时仅输出 wait 1，等下一帧。普通通知未遮挡目标时继续原任务。
+9. 启动浏览器时，如果任务栏没有可见图标，优先用允许的 ctrl+esc 打开开始菜单。每次按键后看新截图。已打开的菜单不要重复切换。若使用允许的 win+r，必须先看到 Windows 运行窗口，再单独执行 key ctrl+a、type "firefox"、key enter（按目标浏览器替换名称）。窗口未出现时不要输入。
+10. 点击浏览器搜索结果后等待窗口加载，优先检查任务栏中已打开的窗口。若进入其他应用，禁止清空或修改其中的文字。两次切换仍未找到目标窗口时，停止重复启动并说明情况。
+11. 严格按用户原始目标判断完成。若目标是进入邮箱，看到已登录的邮箱首页或收件箱就立即输出 done。登录页只是中间状态，除非用户明确要求打开登录页。不要为重新显示登录页而退出登录或打开隐私窗口。
+12. 只使用本轮最新截图判断当前状态。之前的动作结果只说明输入是否发出，页面是否生效以新截图为准。已完成时只输出 done，遇到必须由用户处理的情况只输出 stop。"""
 
 FAST_SYSTEM_PROMPT_NORM = FAST_SYSTEM_PROMPT.replace(
     "所有坐标使用该截图的像素坐标：原点在左上角，x 向右，y 向下，x∈[0,W)，y∈[0,H)。",
@@ -60,8 +65,10 @@ REFLECT_SYSTEM_PROMPT = """你是 Rivulet Stream CUA 的「慢思考验证器」
 5. summary 用简洁中文，不超过 60 字。"""
 
 
-def build_fast_system(coord_space: str = "pixel") -> str:
-    return FAST_SYSTEM_PROMPT_NORM if coord_space == "norm1000" else FAST_SYSTEM_PROMPT
+def build_fast_system(coord_space: str = "pixel", *, blocked_combos=None) -> str:
+    from rivulet.vision.key_policy import policy_description
+    base = FAST_SYSTEM_PROMPT_NORM if coord_space == "norm1000" else FAST_SYSTEM_PROMPT
+    return base + "\n\n" + policy_description(blocked_combos)
 
 
 def frame_observation_text(frame_w: int, frame_h: int, coord_space: str = "pixel") -> str:
@@ -95,6 +102,8 @@ def step_observation_text(step: int, max_steps: int, results: list[dict],
     if results:
         for r in results:
             ok = "成功" if r.get("ok") else "失败"
+            if r.get("gui") and r.get("ok"):
+                ok = "已发出，效果见最新截图"
             lines.append(f"- {r.get('action', '?')} → {ok} {r.get('detail', '')}".rstrip())
     else:
         lines.append("- （本步未执行屏幕动作）")

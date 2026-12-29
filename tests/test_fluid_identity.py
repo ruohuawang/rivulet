@@ -179,8 +179,9 @@ class TestShortcutAndWindowIconArtifacts(unittest.TestCase):
                                capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr)
             lines = [x.strip() for x in r.stdout.splitlines() if x.strip()]
-            self.assertTrue(any("python" in x.lower() for x in lines))
-            self.assertIn("-m rivulet desktop", " ".join(lines))
+            self.assertEqual(Path(lines[0]).name.lower(), "powershell.exe")
+            self.assertIn("launch_latest.ps1", lines[1])
+            self.assertIn("-ShowChat", lines[1])
             self.assertIn("rivulet.ico", " ".join(lines))
 
 

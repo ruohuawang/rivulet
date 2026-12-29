@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 from rivulet.effects.desktop_authority import VisualDesktopAuthority
 from rivulet.stream.actions import ActionCommand, CoordMapper
 from rivulet.stream.screen import ScreenFrame, target_visual_diff
-from tests.test_g11_c_grants import _Env
+from tests.fakes.desktop_session import _Env
 
 
 def frame(image, seq=1):

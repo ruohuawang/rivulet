@@ -183,7 +183,7 @@ server.newConnection.connect(activate)
 app.exec()
 """, encoding="utf-8")
     process = subprocess.Popen(
-        [sys.executable, str(script), "desktop", str(Path(__file__).resolve().parents[1])],
+        [sys._base_executable, str(script), "desktop", str(Path(__file__).resolve().parents[1])],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     replacement = DesktopInstance(tmp_path)

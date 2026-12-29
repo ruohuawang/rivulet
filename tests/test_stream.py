@@ -186,8 +186,38 @@ class _SeqReflectLLM(MockStreamLLM):
 
 
 class TestRuntime(unittest.TestCase):
+    def test_react_does_not_pause_at_step_eight_or_recheck_done(self):
+        script = [f"click {n} 20\n" for n in range(1, 8)]
+        script += ['type "mail.163.com"\n', 'key enter\n',
+                   'done "已进入邮箱"\nkey ctrl+shift+p\n']
+        llm = MockStreamLLM(script=script, chunk_delay=0)
+        rt = self._runtime(llm=llm, max_steps=12, fast_burst_steps=8, reflect=False)
+        try:
+            tid = rt.submit("打开 Firefox 进入邮箱")
+            self.assertTrue(rt.wait_for(tid, 10))
+            result = rt.status()["last_result"]
+            self.assertEqual(result["stop_reason"], "agent_done")
+            self.assertEqual(llm.calls, 10)
+            self.assertEqual(llm.reflect_calls, 0)
+            self.assertEqual([r["name"] for r in rt.executor.records][-2:], ["type", "key"])
+            self.assertEqual(len(rt.executor.records), 9)
+        finally:
+            rt.close()
+
+    def test_agent_stop_is_terminal_without_a_second_request(self):
+        llm = MockStreamLLM(script=['stop "需要用户登录"\nkey enter\n'], chunk_delay=0)
+        rt = self._runtime(llm=llm, reflect=False)
+        try:
+            tid = rt.submit("打开 Firefox 进入邮箱")
+            self.assertTrue(rt.wait_for(tid, 5))
+            self.assertEqual(rt.status()["last_result"]["stop_reason"], "agent_stopped")
+            self.assertEqual(llm.calls, 1)
+            self.assertFalse(rt.executor.records)
+        finally:
+            rt.close()
+
     def _runtime(self, llm=None, screen=None, **cfg_kw):
-        defaults = dict(max_steps=6, fast_burst_steps=4, settle_s=0.01, save_frames=False, mock=True)
+        defaults = dict(max_steps=6, fast_burst_steps=4, settle_s=0.01, save_frames=False, mock=True, reflect=True)
         defaults.update(cfg_kw)
         rt = StreamRuntime(stream_config=StreamConfig(**defaults),
                            llm=llm or MockStreamLLM(),

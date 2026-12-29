@@ -65,7 +65,7 @@ class TestP1Stability(unittest.TestCase):
 
     def test_screenshot_observation_barrier(self):
         """screenshot 命令建立观察屏障，产生新帧。"""
-        llm = _ReflectLLM(script=['screenshot\nclick 5 5\ndone "ok"\n'],
+        llm = _ReflectLLM(script=['screenshot\nclick 99 99\n', 'click 5 5\ndone "ok"\n'],
                           reflections=[{"task_completed": True, "summary": "ok"}])
         screen = FakeScreen()
         exe = FakeExecutor()
@@ -74,6 +74,7 @@ class TestP1Stability(unittest.TestCase):
         tid = rt.submit("截图屏障")
         self.assertTrue(rt.wait_for(tid, timeout=5))
         self.assertEqual([r["name"] for r in exe.records], ["click"])
+        self.assertEqual(llm.stream_calls, 2)
         self.assertGreater(screen.calls, 2)
         rt.close()
 

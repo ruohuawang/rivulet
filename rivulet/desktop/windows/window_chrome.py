@@ -1,6 +1,6 @@
 """G1.1-R A 包：应用自有顶层窗口的自绘统一圆角框架（Windows 10 可用）。
 
-窗口行为
+契约（docs/G1.1_R_CONTRACTS.md §1）：
 
 - ``install_chrome(window, role, theme=None)`` 用 ``FramelessWindowHint`` +
   ``WA_TranslucentBackground`` + ``QPainter`` 抗锯齿圆角路径 + ``setMask``

@@ -7,8 +7,8 @@ from rivulet.desktop.daemon_bridge import (
 )
 from rivulet.stream.actions import ActionCommand
 from rivulet.stream.protocol import DESKTOP_CUA_PROTOCOL
-from tests.test_g11r3_b_uia import OTHER_HWND, OTHER_CHILD, _mapper
-from tests.test_g11_c_grants import _Env
+from tests.fakes.desktop_session import OTHER_HWND, OTHER_CHILD, _mapper
+from tests.fakes.desktop_session import _Env
 from tests.test_unified_cua_chat_browser import authority_env
 
 
@@ -69,7 +69,7 @@ def test_session_does_not_cover_sensitive_or_terminal_actions():
     win.exe = r"C:\Windows\System32\cmd.exe"
     typing = ActionCommand("type", {"text": "hello"}, 'type "hello"')
     assert auth.inspect_session(typing, _mapper(), "task", "run") is None
-    hotkey = ActionCommand("key", {"keys": "win+r"}, "press win+r")
+    hotkey = ActionCommand("key", {"keys": "win+l"}, "press win+l")
     assert auth.inspect_session(hotkey, _mapper(), "task", "run") is None
 
 
@@ -100,13 +100,14 @@ def test_task_consent_does_not_depend_on_first_control_or_repeat(tmp_path):
     env = _Env(tmp_path, approval_cb=lambda req: prompts.append(req) or 'allow_task')
     env.executor.desktop_authority = auth
     env.mapper = _mapper()
-    blocked = ActionCommand('key', {'keys': 'ctrl+shift+esc'}, 'press ctrl+shift+esc')
+    blocked = ActionCommand('key', {'keys': 'win+l'}, 'press win+l')
     click = ActionCommand('click', {'x': 10, 'y': 10}, 'click 10 10')
     try:
         assert not env.run(blocked, step=1)['ok']
+        assert len(prompts) == 0
+        assert env.run(click, step=2)['ok']
         assert len(prompts) == 1
         assert prompts[0].task_scope['mode'] == 'session'
-        assert env.run(click, step=2)['ok']
         uia.point_element = replace(uia.point_element, name='Delete account')
         assert not env.run(click, step=3)['ok']
         assert len(prompts) == 1

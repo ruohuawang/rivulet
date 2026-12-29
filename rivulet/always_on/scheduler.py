@@ -69,6 +69,7 @@ class Scheduler:
         self.reconcile_pending = reconcile_pending  # 可选：恢复前 Effect reconcile 回调
         self.owner_id = f"sched-{c.new_id()[:8]}"
         self._cond = threading.Condition()
+        self._tick_lock = threading.Lock()
         self._lifecycle = "NEW"  # NEW -> RUNNING -> DRAINING -> STOPPED
         self._stop = threading.Event()
         self._coord_thread: Optional[threading.Thread] = None
@@ -227,6 +228,29 @@ class Scheduler:
 
     # ── 事件准入（原子 Decision+Task+Queue+ACK）────────────────────
     def tick(self) -> dict:
+        with self._tick_lock:
+            return self._tick_locked()
+
+    def reserve_idle_shutdown(self) -> bool:
+        """Fence scheduler admission if there is no active or queued work."""
+        if not self._tick_lock.acquire(blocking=False):
+            return False
+        try:
+            with self._cond:
+                if (self._lifecycle != "RUNNING" or self._pending
+                        or any(t.is_alive() for t in self._active_runs.values())
+                        or any(t.is_alive() for t in self._sync_runs.values())):
+                    return False
+                if self.store.list_task_queue(states=("QUEUED", "RUNNING")):
+                    return False
+                self._lifecycle = "DRAINING"
+                self._stop.set()
+                self._cond.notify_all()
+                return True
+        finally:
+            self._tick_lock.release()
+
+    def _tick_locked(self) -> dict:
         """单步协调：触发到期 Timer → 领取公平 Inbox → 准入 → 原子落库 ACK → 分派 Run。"""
         with self._cond:
             if self._lifecycle in ("DRAINING", "STOPPED"):

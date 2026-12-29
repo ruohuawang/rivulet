@@ -23,6 +23,14 @@ from pathlib import Path
 
 from rivulet.core import BeforeToolCallEvent, ask_user_handler, event_bus
 
+
+def _blocked_key_reason(keys):
+    from rivulet.cua_preferences import read_cua_preferences
+    from rivulet.paths import resolve_workspace_dir
+    from rivulet.vision.key_policy import check_combo
+    blocked = read_cua_preferences(resolve_workspace_dir())["blocked_combos"]
+    return check_combo(keys, blocked)[1]
+
 from rivulet.vision import act, capture, overlay, protocol, verify, window
 
 # ── OpenAI function schema 定义 ─────────────────────────────────────
@@ -405,6 +413,10 @@ def _make_handlers(save_dir, model_width, debounce_s):
         text = str(args.get("text", ""))
         if not text:
             return json.dumps({"error": "text 不能为空"}, ensure_ascii=False)
+        if not text.isascii():
+            reason = _blocked_key_reason("ctrl+v")
+            if reason:
+                return json.dumps({"error": "非 ASCII 输入需要 Ctrl+V。" + reason}, ensure_ascii=False)
         protocol.debounce(debounce_s)
         result = act.type_text(text)
         preview = text[:20] + ("…" if len(text) > 20 else "")
@@ -415,6 +427,9 @@ def _make_handlers(save_dir, model_width, debounce_s):
         keys = str(args.get("keys", ""))
         if not keys.strip():
             return json.dumps({"error": "keys 不能为空"}, ensure_ascii=False)
+        reason = _blocked_key_reason(keys)
+        if reason:
+            return json.dumps({"error": reason}, ensure_ascii=False)
         protocol.debounce(debounce_s)
         result = act.press_key(keys, presses=args.get("presses", 1))
         hist = protocol.record_action("press_key", keys)

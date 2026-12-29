@@ -1,13 +1,16 @@
 from rivulet.cua_preferences import read_cua_preferences, save_cua_preferences
+from rivulet.vision.key_policy import DEFAULT_BLOCKED_COMBOS
 from rivulet.stream.context_compaction import compact_cua_messages, estimated_tokens
 from rivulet.stream.runtime import StreamConfig
 import pytest
 
 
 def test_preferences_default_and_persistence(tmp_path):
-    assert read_cua_preferences(tmp_path) == {"auto_approve": False, "max_steps": 9999}
+    assert read_cua_preferences(tmp_path) == {"auto_approve": False, "max_steps": 9999,
+                                             "blocked_combos": list(DEFAULT_BLOCKED_COMBOS)}
     save_cua_preferences(tmp_path, auto_approve=True, max_steps=10**20)
-    assert read_cua_preferences(tmp_path) == {"auto_approve": True, "max_steps": 10**20}
+    assert read_cua_preferences(tmp_path) == {"auto_approve": True, "max_steps": 10**20,
+                                             "blocked_combos": list(DEFAULT_BLOCKED_COMBOS)}
     with pytest.raises(ValueError):
         save_cua_preferences(tmp_path, auto_approve=False, max_steps=0)
 
@@ -15,6 +18,8 @@ def test_preferences_default_and_persistence(tmp_path):
 def test_stream_has_no_artificial_200_step_cap():
     assert StreamConfig.from_config({}).max_steps == 9999
     assert StreamConfig.from_config({"stream": {"max_steps": 1000000}}).max_steps == 1000000
+    assert not StreamConfig.from_config({"stream": {"reflect": True}}).reflect
+    assert StreamConfig.from_config({"stream": {"verify_completion": True}}).reflect
 
 
 def test_compaction_preserves_system_goal_and_latest_turn():
@@ -41,8 +46,8 @@ def test_compaction_does_not_touch_small_history():
 
 def test_auto_approval_is_opt_in_and_revocable(tmp_path):
     from rivulet.stream.actions import ActionCommand
-    from tests.test_g11r3_b_uia import _mapper
-    from tests.test_g11_c_grants import _Env
+    from tests.fakes.desktop_session import _mapper
+    from tests.fakes.desktop_session import _Env
     from tests.test_unified_cua_chat_browser import authority_env
     auth, _, _ = authority_env()
     prompts = []

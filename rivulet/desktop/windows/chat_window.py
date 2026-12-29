@@ -620,6 +620,8 @@ class ChatWindow(QWidget):
             QLabel#ChatWelcomeText {{ color: {c['muted']}; font-size: 14px; }}
             QLabel#ChatSection {{ color: {c['muted']}; font-size: 12px; font-weight: 650; padding-top: 12px; }}
             QLabel#ChatStatus {{ color: {c['muted']}; font-size: 12px; }}
+            QLabel#ComputerTaskStatus {{ color: {c['text']}; background: {c['surface_hover']};
+                border: 1px solid {deco}; border-radius: 9px; padding: 7px 10px; font-size: 12px; }}
             QTextBrowser {{ font-size: 15px; }}
             QPushButton#ChatNew, QPushButton#ChatSend {{ background: {c['accent_fill']}; color: {c['on_accent']}; border: none; border-radius: {m.radius_button}px; font-weight: 650; min-height: {m.button_height}px; }}
             QPushButton#ChatNew:hover, QPushButton#ChatSend:hover {{ background: {c['accent_fill_hover']}; }}
@@ -930,6 +932,8 @@ class ChatWindow(QWidget):
     def _request_meta(request: dict) -> str:
         status = {"completed": "已完成", "failed": "失败", "cancelled": "已取消",
                   "interrupted": "已中断"}.get(request["status"], request["status"])
+        if request.get("computer_status") and request["status"] == "completed":
+            status = "对话已完成"
         seconds = (request["finished"] - request["started"]
                    if request["finished"] is not None and request["started"] is not None else None)
         elapsed = f"{seconds:.1f}s" if seconds is not None else "耗时未知"
@@ -950,7 +954,7 @@ class ChatWindow(QWidget):
         bubble.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
         bubble.setObjectName("UserBubble" if role == "user" else "AssistantBubble")
         available = max(160, self._scroll.viewport().width() - 24)
-        bubble.setFixedWidth(min(METRICS.reading_w, round(available * .70) if role == "user" else available))
+        bubble.setFixedWidth(min(METRICS.reading_w, available))
         body = QVBoxLayout(bubble)
         body.setContentsMargins(16, 12, 16, 12)
         heading = QLabel("你" if role == "user" else "Rivulet")
@@ -985,6 +989,21 @@ class ChatWindow(QWidget):
             actions.addWidget(usage)
         actions.addStretch(1)
         body.addLayout(actions)
+        if usage_request and usage_request.get("computer_status"):
+            status = usage_request["computer_status"]
+            name = {"completed": "已完成", "failed": "失败", "stopped": "已停止",
+                    "cancelled": "已取消", "unverified": "尚未验证", "pending": "等待后台结果",
+                    "running": "执行中", "unknown": "状态未知", "error": "失败",
+                    "incomplete": "未完成", "max_steps": "已达到步骤上限"}.get(status, status)
+            reason = usage_request.get("computer_reason") or ""
+            text = f"电脑任务 · {name}"
+            if reason and status != "completed":
+                text += f"\n{reason}"
+            computer_status = QLabel(text, bubble)
+            computer_status.setObjectName("ComputerTaskStatus")
+            computer_status.setWordWrap(True)
+            computer_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            body.addWidget(computer_status)
         row_layout.addWidget(bubble)
         if role != "user":
             row_layout.addStretch(1)
@@ -1012,7 +1031,7 @@ class ChatWindow(QWidget):
             user = row.findChild(QFrame, "UserBubble")
             assistant = row.findChild(QFrame, "AssistantBubble")
             if user is not None:
-                user.setFixedWidth(min(METRICS.reading_w, round(available * .70)))
+                user.setFixedWidth(min(METRICS.reading_w, available))
             if assistant is not None:
                 assistant.setFixedWidth(min(METRICS.reading_w, available))
 

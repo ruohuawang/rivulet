@@ -34,12 +34,12 @@ ACTION_VERBS = {
     "click", "left_click", "right_click", "rclick", "double_click", "dblclick",
     "move", "hover", "drag", "scroll", "type", "type_text", "write",
     "key", "press", "hotkey", "wait", "sleep", "say", "reply", "tell",
-    "done", "finish", "task_done", "screenshot", "observe", "look",
+    "done", "finish", "task_done", "stop", "screenshot", "observe", "look",
     "read_artifact", "open_url",
 }
 
 # 不改变屏幕状态的动作（不需要动作后 settle 等待）
-NON_GUI_VERBS = {"say", "done", "finish", "task_done", "wait", "sleep",
+NON_GUI_VERBS = {"say", "done", "stop", "finish", "task_done", "wait", "sleep",
                  "screenshot", "observe", "look", "read_artifact"}
 
 _QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S)
@@ -251,6 +251,8 @@ def parse_action_line(raw_line: str) -> Optional[ActionCommand]:
                 return _invalid(line, "say 需要文本内容")
             return ActionCommand("say", {"text": text}, line)
 
+        if verb == "stop":
+            return ActionCommand("stop", {"summary": _extract_string(rest)}, line)
         if verb in ("done", "finish", "task_done"):
             summary = _extract_string(rest) if rest else ""
             return ActionCommand("done", {"summary": summary}, line)

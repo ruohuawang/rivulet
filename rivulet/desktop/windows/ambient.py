@@ -42,6 +42,7 @@ QUICK_FADE_MS = 180
 class AmbientWindow(QWidget):
     """常驻独立流体角色 + 悬停展开胶囊；点击弹出 QuickCommand，右键打开菜单。"""
 
+    orbMoved = Signal()
     openWorkbenchRequested = Signal()
     openSettingsRequested = Signal()
     observeToggleRequested = Signal()
@@ -162,6 +163,9 @@ class AmbientWindow(QWidget):
     def anchor(self) -> QPoint:
         return QPoint(self._anchor)
 
+    def orb_rect(self) -> QRect:
+        return QRect(self._orb.mapToGlobal(QPoint()), self._orb.size())
+
     def is_dragging(self) -> bool:
         return self._drag_active
 
@@ -281,6 +285,7 @@ class AmbientWindow(QWidget):
     def _apply_rects(self, win_rect: QRect, orb_local: QRect) -> None:
         self.setGeometry(win_rect)
         self._orb.setGeometry(orb_local)
+        self.orbMoved.emit()
         label_x = orb_local.x() + orb_local.width() + 6
         label_w = max(0, win_rect.width() - label_x - 12)
         self._label.setGeometry(label_x, 0, label_w, win_rect.height())
@@ -558,6 +563,7 @@ class AmbientWindow(QWidget):
                 self._anchor = QPoint(constrained)
                 # 窗口整体随拖动移动（动画中间态也不丢失当前视觉形态）
                 self.move(self.x() + step.x(), self.y() + step.y())
+                self.orbMoved.emit()
                 if self._quick_open and self._quick.isVisible():
                     self._position_quick(self._quick.pos())
             e.accept()

@@ -96,11 +96,11 @@ vision:
 # ── Stream CUA 模式（rivulet stream / 桌面机器人 stream 后端）───────────
 # 实时屏幕流 + 流式动作 DSL + 快慢双循环，详见 README.md 第 4 章。
 stream:
+  visual_output_timeout_s: 60  # 视觉模型等待首个动作文本、后续输出和结果验证的秒数
   max_edge: 1280            # 模型帧长边像素（截图下采样上限）
   jpeg_quality: 60          # 模型帧 JPEG 质量
   max_steps: 24             # 单任务最大快循环步数
-  fast_burst_steps: 8       # 连续快跑步数上限，达到后进入慢思考反思
-  reflect: true             # 是否启用慢思考验证（done/burst/循环时触发）
+  verify_completion: false  # 显式启用额外完成验证。默认以最新截图上的完成判断结束
   reflect_max_rounds: 2     # 单任务最多反思轮数
   settle_s: 0.35            # GUI 动作后等待界面稳定的秒数
   action_delay_s: 0.12      # 动作间最小间隔（防抖）

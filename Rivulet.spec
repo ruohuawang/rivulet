@@ -2,11 +2,17 @@
 from PyInstaller.utils.hooks import collect_data_files
 
 datas = []
-# Canvas is an independently installed extension. The source tree also
-# contains private Design Lab assets, which must never enter a public build.
+# Ship runtime resources only. Evaluation outputs and the independently
+# installed Canvas assets may contain private development material.
+def is_runtime_resource(item):
+    destination = item[1].replace('\\', '/')
+    return (destination in {'rivulet', 'rivulet/desktop', 'rivulet/desktop/assets',
+                            'rivulet/assets/fonts', 'rivulet/oaf'}
+            and not str(item[0]).lower().endswith(('.md', '.toml')))
+
 datas += [
     item for item in collect_data_files('rivulet')
-    if not item[1].replace('\\', '/').startswith('rivulet/canvas/static')
+    if is_runtime_resource(item)
 ]
 
 

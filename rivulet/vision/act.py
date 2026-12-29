@@ -9,6 +9,37 @@ G1.1-R：新增真实浏览器任务入口识别（``detect_browser_task_goal`` 
 import json
 import re
 import time
+import threading
+
+_key_lock = threading.RLock()
+_held_keys = []
+_key_epoch = 0
+
+
+def release_held_keys():
+    """Release only keys held by this process and invalidate pending chords."""
+    global _key_epoch
+    with _key_lock:
+        _key_epoch += 1
+        _release_keys_locked()
+
+
+def _release_keys_locked():
+    with _key_lock:
+        if not _held_keys:
+            return
+        pyautogui = _import_pyautogui()
+        for key in reversed(_held_keys):
+            try:
+                # Cleanup must work even when pyautogui's corner fail-safe fires.
+                release = getattr(getattr(pyautogui, "platformModule", None), "_keyUp", None)
+                if release is not None:
+                    release(key)
+                else:
+                    pyautogui.keyUp(key, _pause=False)
+            except Exception:
+                pass
+        _held_keys.clear()
 
 
 def _safe(fn, *args, **kwargs) -> str:
@@ -57,8 +88,10 @@ def type_text(text, interval=0.05) -> str:
         if text.isascii():
             pyautogui.write(text, interval=interval)
         else:
-            pyautogui.copy(text)
-            pyautogui.hotkey("ctrl", "v")
+            _clipboard_backend().copy(text)
+            result = json.loads(press_key("ctrl+v"))
+            if not result.get("ok"):
+                return json.dumps(result, ensure_ascii=False)
         return json.dumps({"ok": True, "chars": len(text)}, ensure_ascii=False)
     except Exception as e:
         return json.dumps({"error": f"type_text 失败: {e}"}, ensure_ascii=False)
@@ -72,13 +105,24 @@ def press_key(keys, presses=1, interval=0.05) -> str:
     """
     pyautogui = _import_pyautogui()
     try:
-        keys = keys.strip()
-        if not keys:
-            return json.dumps({"error": "keys 不能为空"}, ensure_ascii=False)
-        if "+" in keys:
-            pyautogui.hotkey(*[k.strip().lower() for k in keys.split("+")])
-        else:
-            pyautogui.press(keys.lower(), presses=presses, interval=interval)
+        from rivulet.vision.key_policy import normalize_combo
+        keys = normalize_combo(keys)
+        parts = keys.split("+")
+        with _key_lock:
+            epoch = _key_epoch
+        for _ in range(presses if len(parts) == 1 else 1):
+            try:
+                for key in parts:
+                    with _key_lock:
+                        if epoch != _key_epoch:
+                            raise RuntimeError("紧急停止，按键已取消")
+                        backend_key = "+" if key == "plus" else key
+                        pyautogui.keyDown(backend_key, _pause=False)
+                        _held_keys.append(backend_key)
+            finally:
+                _release_keys_locked()
+            if interval and len(parts) == 1:
+                time.sleep(interval)
         return json.dumps({"ok": True}, ensure_ascii=False)
     except Exception as e:
         return json.dumps({"error": f"press_key 失败: {e}"}, ensure_ascii=False)

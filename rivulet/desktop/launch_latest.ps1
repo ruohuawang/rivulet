@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$ShowChat,
     [switch]$ListOnly,
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'locations.json')

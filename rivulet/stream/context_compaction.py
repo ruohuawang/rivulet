@@ -33,9 +33,8 @@ def compact_cua_messages(messages: list[dict], context_window: int) -> tuple[lis
     The summary is an extractive record of prior actions and observations.
     Old screenshots are deliberately excluded. The most recent screenshot remains.
     """
-    # Keep the newest two screen frames. Earlier observations remain as text.
-    # Vision providers often impose a separate image-count limit per request.
-    remaining = 2
+    # Only the current frame is actionable. Keep previous observations as text.
+    remaining = 1
     pruned = []
     for message in reversed(messages):
         content = message.get("content")

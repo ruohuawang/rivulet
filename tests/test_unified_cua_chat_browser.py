@@ -14,8 +14,8 @@ from rivulet.stream.daemon import ApprovalQueue
 from rivulet.kernel.permissions import PermissionRequest
 from rivulet.vision.desktop_actions import DesktopActionReader
 from rivulet.vision.uia_context import UIAElementInfo, WindowsUIAProvider
-from tests.test_g11r3_b_uia import FakeWin32, FakeUIA, _mapper
-from tests.test_g11_c_grants import _Env, RUN
+from tests.fakes.desktop_session import FakeWin32, FakeUIA, _mapper
+from tests.fakes.desktop_session import _Env, RUN
 
 
 def authority_env():

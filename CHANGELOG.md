@@ -1,5 +1,15 @@
 # 更新记录
 
+## 1.1.1
+
+- DSH 插件改为单个持久本地 worker（JSONL stdio、协议握手、request_id 关联与心跳），不再每次动作启动新进程；保留 `--dsh-tool` 兼容路径。
+- 截图 frame_id 扩展为 observation token，包含采集时间、窗口身份、显示器布局与目标区域状态；动作前由本地驱动核验，过期返回 STALE_OBSERVATION 并附新截图。
+- 每个动作携带 action_id 与 NOT_EXECUTED / DISPATCHED / VERIFIED / UNKNOWN / FAILED 状态；后置条件验证不再把返回截图当作成功，UNKNOWN 先重新观察，禁止盲重试。
+- 本地 worker 实现跨会话桌面租约、用户物理输入暂停、人工接管与释放；退出和取消统一释放按键及鼠标状态，不自动重放可能已执行的动作。
+- 按动作运行时校验参数，统一 error/close/abort/timeout 幂等清理；附件保存失败不影响动作状态。
+- 新增连续观察（5–15 FPS 环形缓冲、变化检测、按需局部截图与 UIA 语义目标）、observe/wait_for_change/verify 及可恢复的任务状态。
+- 新增 Rivulet Teach：显式原生录制、FFmpeg 自适应抽帧导入、观察/推断分离的轨迹 schema、参数化技能与版本化校验/试运行/注册。
+
 ## 1.1.0
 
 - 视觉代理按最新截图决定下一步，确认完成后结束。取消固定步数验证，保留用户原始目标。

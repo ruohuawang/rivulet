@@ -1,6 +1,6 @@
 {
   "name": "rivulet-cua",
-  "version": "1.0.3",
+  "version": "1.1.1",
   "description": "Rivulet Windows desktop assistant and /cua integration for DeepSeek Harness",
   "keywords": ["deepseek-harness", "dsh-plugin", "rivulet", "computer-use", "cua"],
   "homepage": "https://github.com/ruohuawang/rivulet/tree/main/plugins/rivulet-cua#readme",
@@ -13,8 +13,8 @@
   "publishConfig": { "access": "public" },
   "type": "module",
   "main": "./index.js",
-  "exports": { ".": "./index.js", "./cordis.patch.yml": "./cordis.patch.yml", "./package.json": "./package.json" },
-  "files": ["index.js", "cordis.patch.yml", "README.md"],
+  "exports": { ".": "./index.js", "./schema.js": "./schema.js", "./cordis.patch.yml": "./cordis.patch.yml", "./package.json": "./package.json" },
+  "files": ["index.js", "schema.js", "bridge.test.js", "cordis.patch.yml", "README.md"],
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
   "engines": { "node": ">=24.22.3", "dsh": "0.4.0-rc.1" },
   "license": "MIT"

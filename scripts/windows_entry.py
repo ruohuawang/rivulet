@@ -28,6 +28,9 @@ def main():
     if args[:1] == ["--dsh-tool"]:
         from rivulet.integrations.dsh_tool import main as tool_main
         return tool_main()
+    if args[:1] == ["--dsh-worker"]:
+        from rivulet.integrations.dsh_worker import main as worker_main
+        return worker_main()
     if args[:1] == ["--version"]:
         from rivulet import __version__
         print(__version__)

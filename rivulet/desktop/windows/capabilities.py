@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -14,6 +14,137 @@ from rivulet.knowledge import KnowledgeStore, MAX_CONTENT
 from rivulet.paths import resolve_workspace_dir
 from rivulet.project_context import project_instructions
 from rivulet.skill_loader import discover_skills
+from rivulet.desktop.theme import palette
+
+
+def _capabilities_style(theme):
+    c = palette(theme)
+    return f"""
+    QDialog#CapabilitiesDialog {{ color: {c['text']}; }}
+    QWidget#CapabilityPage {{ background: transparent; }}
+    QLabel#CapabilityHeading {{ color: {c['text']}; font-size: 17px; font-weight: 600; }}
+    QLabel#CapabilityHint {{ color: {c['muted']}; font-size: 13px; }}
+    QLabel#CapabilityLabel {{ color: {c['text']}; font-size: 13px; font-weight: 600; }}
+    QTabWidget::pane {{
+        border: 1px solid {c['decorative_border']}; border-radius: 14px;
+        background: {c['surface']}; top: -1px;
+    }}
+    QTabBar::tab {{
+        background: transparent; color: {c['muted']}; border: 1px solid transparent;
+        border-radius: 10px; padding: 8px 17px; margin: 0px 4px 8px 0px;
+    }}
+    QTabBar::tab:hover {{ background: {c['surface_hover']}; color: {c['text']}; }}
+    QTabBar::tab:selected {{
+        background: {c['accent_soft']}; color: {c['text']};
+        border: 1px solid {c['decorative_border']}; font-weight: 600;
+    }}
+    QLineEdit, QPlainTextEdit, QListWidget {{
+        background: {c['elevated']}; color: {c['text']};
+        border: 1px solid {c['decorative_border']}; border-radius: 10px;
+        padding: 8px;
+        selection-background-color: {c['accent_soft']}; selection-color: {c['text']};
+    }}
+    QLineEdit {{ min-height: 22px; }}
+    QLineEdit:focus, QPlainTextEdit:focus, QListWidget:focus {{
+        border: 1px solid {c['focus_ring']};
+    }}
+    QListWidget::item {{ border-radius: 7px; padding: 8px 6px; }}
+    QListWidget::item:hover {{ background: {c['surface_hover']}; }}
+    QListWidget::item:selected {{ background: {c['accent_soft']}; color: {c['text']}; }}
+    QPushButton {{
+        background: {c['surface']}; color: {c['text']};
+        border: 1px solid {c['decorative_border']}; border-radius: 9px;
+        padding: 7px 14px; min-height: 19px;
+    }}
+    QPushButton:hover {{ background: {c['surface_hover']}; }}
+    QPushButton:focus {{ border: 1px solid {c['focus_ring']}; }}
+    QPushButton#CapabilityPrimary {{
+        background: {c['accent_fill']}; color: {c['on_accent']};
+        border-color: {c['accent_fill']}; font-weight: 600;
+    }}
+    QPushButton#CapabilityPrimary:hover {{ background: {c['accent_fill_hover']}; }}
+    QPushButton#CapabilityDelete {{ color: {c['danger']}; }}
+    QCheckBox {{ color: {c['text']}; spacing: 9px; }}
+    QCheckBox::indicator {{
+        width: 17px; height: 17px; border: 1px solid {c['control_border']};
+        border-radius: 5px; background: {c['elevated']};
+    }}
+    QCheckBox::indicator:checked {{ background: {c['accent_fill']}; border-color: {c['accent']}; }}
+    QCheckBox::indicator:focus {{ border-color: {c['focus_ring']}; }}
+    """
+
+
+def _label(text, style):
+    label = QLabel(text)
+    label.setObjectName(style)
+    label.setWordWrap(True)
+    return label
+
+
+def _page_layout(page):
+    page.setObjectName("CapabilityPage")
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(20, 18, 20, 20)
+    layout.setSpacing(12)
+    return layout
+
+
+class RawHistoryDialog(QDialog):
+    """Read-only local JSONL browser for debugging saved requests."""
+
+    def __init__(self, directory, parent=None, *, theme="light"):
+        super().__init__(parent)
+        self.directory = directory
+        self.setObjectName("CapabilitiesDialog")
+        self.setWindowTitle("本地对话原始记录")
+        self.resize(900, 610)
+        self.setMinimumSize(640, 420)
+        self.setStyleSheet(_capabilities_style(theme))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+        layout.addWidget(_label("本地对话原始记录", "CapabilityHeading"))
+        layout.addWidget(_label("记录可能包含提示词、模型回复、工具输入和其他敏感信息。请谨慎分享。", "CapabilityHint"))
+        columns = QHBoxLayout()
+        columns.setSpacing(12)
+        self.files = QListWidget()
+        self.files.setMaximumWidth(240)
+        self.files.setMinimumWidth(150)
+        columns.addWidget(self.files, 1)
+        self.content = QPlainTextEdit()
+        self.content.setReadOnly(True)
+        self.content.setPlaceholderText("选择一条记录查看完整内容")
+        columns.addWidget(self.content, 3)
+        layout.addLayout(columns, 1)
+        actions = QHBoxLayout()
+        folder = QPushButton("打开记录目录")
+        folder.clicked.connect(self.open_folder)
+        actions.addWidget(folder)
+        actions.addStretch()
+        close = QPushButton("关闭")
+        close.clicked.connect(self.accept)
+        actions.addWidget(close)
+        layout.addLayout(actions)
+        self._paths = sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in self._paths:
+            self.files.addItem(path.name)
+        self.files.currentRowChanged.connect(self.show_record)
+        if self._paths:
+            self.files.setCurrentRow(0)
+        else:
+            self.content.setPlainText("还没有本地原始记录。")
+        from rivulet.desktop.windows.window_chrome import install_chrome
+        install_chrome(self, "dialog", theme)
+
+    def show_record(self, row):
+        if 0 <= row < len(self._paths):
+            try:
+                self.content.setPlainText(self._paths[row].read_text(encoding="utf-8"))
+            except (OSError, UnicodeError) as exc:
+                self.content.setPlainText(f"无法读取记录：{exc}")
+
+    def open_folder(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.directory)))
 
 
 class RecordPage(QWidget):
@@ -22,25 +153,44 @@ class RecordPage(QWidget):
         self.kind = kind
         self.store = KnowledgeStore()
         self.original_key = None
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("保存到本机工作区。勾选后，匹配的记录可能发送给模型。"))
+        layout = _page_layout(self)
+        layout.addWidget(_label("记忆" if kind == "memory" else "知识库", "CapabilityHeading"))
+        hint = _label("记录保存在本机工作区。启用后，匹配的内容可用于相关对话。", "CapabilityHint")
+        layout.addWidget(hint)
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+        list_column = QVBoxLayout()
+        list_column.addWidget(_label("记录", "CapabilityLabel"))
         self.list = QListWidget()
-        layout.addWidget(self.list, 1)
+        self.list.setMinimumWidth(155)
+        self.list.setMaximumWidth(220)
+        list_column.addWidget(self.list, 1)
+        columns.addLayout(list_column, 1)
+        editor = QVBoxLayout()
+        editor.setSpacing(9)
+        editor.addWidget(_label("名称", "CapabilityLabel"))
         self.key = QLineEdit()
         self.key.setPlaceholderText("记录名称")
-        layout.addWidget(self.key)
+        editor.addWidget(self.key)
+        editor.addWidget(_label("内容", "CapabilityLabel"))
         self.content = QPlainTextEdit()
         self.content.setPlaceholderText("记录内容")
-        layout.addWidget(self.content, 1)
+        editor.addWidget(self.content, 1)
         self.context = QCheckBox("允许在相关对话中使用")
-        layout.addWidget(self.context)
+        editor.addWidget(self.context)
         row = QHBoxLayout()
         for label, callback in (("新建", self.new), ("保存", self.save), ("删除", self.delete)):
             button = QPushButton(label)
+            if label == "保存":
+                button.setObjectName("CapabilityPrimary")
+            elif label == "删除":
+                button.setObjectName("CapabilityDelete")
             button.clicked.connect(callback)
             row.addWidget(button)
         row.addStretch()
-        layout.addLayout(row)
+        editor.addLayout(row)
+        columns.addLayout(editor, 3)
+        layout.addLayout(columns, 1)
         self.list.currentTextChanged.connect(self.select)
         self.refresh()
 
@@ -83,6 +233,9 @@ class RecordPage(QWidget):
             self.refresh()
             self.original_key = key
             self.key.setReadOnly(True)
+            matches = self.list.findItems(key, Qt.MatchFlag.MatchExactly)
+            if matches:
+                self.list.setCurrentItem(matches[0])
         except Exception as exc:
             QMessageBox.warning(self, "保存失败", str(exc))
 
@@ -103,59 +256,76 @@ class CapabilitiesDialog(QDialog):
     def __init__(self, store, project_id, parent=None, *, theme="light"):
         super().__init__(parent)
         self.store, self.project_id = store, project_id
-        self.setWindowTitle("能力与上下文")
-        self.resize(680, 570)
+        self.theme = theme
+        self.setObjectName("CapabilitiesDialog")
+        self.setWindowTitle("能力")
+        self.resize(760, 560)
+        self.setMinimumSize(620, 440)
+        self.setStyleSheet(_capabilities_style(theme))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
         tabs = QTabWidget(self)
         tabs.addTab(RecordPage("memory"), "记忆")
         tabs.addTab(RecordPage("knowledge"), "知识库")
         self.skills = QListWidget()
         skill_page = QWidget()
-        skill_layout = QVBoxLayout(skill_page)
-        skill_layout.addWidget(QLabel("技能从项目 .rivulet/skills 和工作区 skills 目录按需加载。"))
+        skill_layout = _page_layout(skill_page)
+        skill_layout.addWidget(_label("技能", "CapabilityHeading"))
+        skill_layout.addWidget(_label("从项目 .rivulet/skills 和工作区 skills 目录按需加载。", "CapabilityHint"))
         skill_layout.addWidget(self.skills)
+        skill_actions = QHBoxLayout()
         open_skill = QPushButton("打开所选技能文件")
         open_skill.clicked.connect(self.open_skill)
-        skill_layout.addWidget(open_skill)
+        skill_actions.addWidget(open_skill)
         open_folder = QPushButton("打开工作区技能目录")
         open_folder.clicked.connect(self.open_skill_folder)
-        skill_layout.addWidget(open_folder)
+        skill_actions.addWidget(open_folder)
+        skill_actions.addStretch()
+        skill_layout.addLayout(skill_actions)
         tabs.addTab(skill_page, "技能")
         project = QWidget()
-        project_layout = QVBoxLayout(project)
-        project_layout.addWidget(QLabel("为当前对话项目选择本地目录，以读取其中的 AGENTS.md 和项目技能。"))
+        project_layout = _page_layout(project)
+        project_layout.addWidget(_label("项目约定", "CapabilityHeading"))
+        project_layout.addWidget(_label("为当前对话项目选择本地目录，以读取其中的 AGENTS.md 和项目技能。", "CapabilityHint"))
+        project_layout.addWidget(_label("项目目录", "CapabilityLabel"))
         self.directory = QLineEdit()
         self.directory.setReadOnly(True)
         project_layout.addWidget(self.directory)
         choose = QPushButton("选择项目目录")
         choose.clicked.connect(self.choose_directory)
-        project_layout.addWidget(choose)
+        project_actions = QHBoxLayout()
+        project_actions.addWidget(choose)
         clear = QPushButton("解除目录关联")
         clear.clicked.connect(self.clear_directory)
-        project_layout.addWidget(clear)
+        project_actions.addWidget(clear)
+        project_actions.addStretch()
+        project_layout.addLayout(project_actions)
+        project_layout.addWidget(_label("当前约定", "CapabilityLabel"))
         self.instructions = QPlainTextEdit()
         self.instructions.setReadOnly(True)
         project_layout.addWidget(self.instructions)
         tabs.addTab(project, "项目约定")
-        dsh = QWidget()
-        dsh_layout = QVBoxLayout(dsh)
-        label = QLabel("DSH 集成使用 rivulet-cua 插件。启用后由 DSH 管理模型和对话，"
-                       "Rivulet 提供桌面工具和悬浮球。请在 DSH 中输入 /cua 加上任务。")
-        label.setWordWrap(True)
-        dsh_layout.addWidget(label)
-        link = QPushButton("查看 DSH 插件安装说明")
-        link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(
-            "https://github.com/ruohuawang/rivulet#在-dsh-安装-rivulet-cua")))
-        dsh_layout.addWidget(link)
-        dsh_layout.addStretch()
-        tabs.addTab(dsh, "DSH 集成")
         layout.addWidget(tabs)
+        footer = QHBoxLayout()
+        raw_history = QPushButton("打开本地对话原始记录")
+        raw_history.setToolTip("浏览本机保存的 JSONL 调试记录，内容可能包含敏感信息")
+        raw_history.clicked.connect(self.open_raw_history)
+        footer.addWidget(raw_history)
+        footer.addStretch()
         close = QPushButton("关闭")
         close.clicked.connect(self.accept)
-        layout.addWidget(close)
+        footer.addWidget(close)
+        layout.addLayout(footer)
         self.refresh()
         from rivulet.desktop.windows.window_chrome import install_chrome
         install_chrome(self, "dialog", theme)
+
+    def open_raw_history(self):
+        from rivulet.raw_history import raw_history_dir
+        directory = raw_history_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        RawHistoryDialog(directory, self, theme=self.theme).exec()
 
     def refresh(self):
         directory = self.store.project_directory(self.project_id)

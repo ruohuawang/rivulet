@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import requests
+from rivulet.raw_history import raw_event, trace_agent_execution, trace_model_call
 
 # ─── LLM 数据类型 ───────────────────────────────────────────────────────
 
@@ -593,6 +594,7 @@ class LLMClient:
         else:
             self.guarded_transport = None
 
+    @trace_model_call
     def chat(self, messages, tools=None, temperature=None, max_tokens=None, *,
              task_id: str = "", run_id: str = "", cancel_token=None) -> LLMResponse:
         from rivulet.effects.transport import (
@@ -610,6 +612,7 @@ class LLMClient:
         except Exception as e:
             return LLMResponse(error=str(e), stop_reason="error")
 
+    @trace_model_call
     def chat_stream(self, messages, tools=None, temperature=None, max_tokens=None, on_token=None, interrupt_event=None, *,
                     task_id: str = "", run_id: str = "", cancel_token=None) -> LLMResponse:
         from rivulet.effects.transport import (
@@ -657,14 +660,30 @@ class LLMClient:
         hdrs = self._request_headers() or {}
         if not self.config.inner_mode:
             hdrs.setdefault("Content-Type", "application/json")
+        request_id = f"{uuid.uuid4().hex[:16]}-a{attempt}"
+        raw_event("model_request", http_request_id=request_id, model=self.config.model,
+                  attempt=attempt, body=payload)
         resp, _meta = gt.send(
             task_id=str(ctx.get("task_id") or "model-call"),
-            request_id=f"{uuid.uuid4().hex[:16]}-a{attempt}",
+            request_id=request_id,
             payload=payload, endpoint=url, provider=self.config.model,
             method="POST", headers=hdrs, timeout=self.config.timeout,
             stream=bool(stream), run_id=str(ctx.get("run_id") or ""),
             attempt=int(attempt), cancel_token=ctx.get("cancel_token"),
         )
+        raw_event("model_http_status", http_request_id=request_id, status=resp.status_code)
+        if resp.status_code != 200:
+            # Error bodies sometimes echo credentials. Never record headers.
+            try:
+                error_body = resp.text
+                for secret in (self.config.api_key,):
+                    if secret:
+                        error_body = error_body.replace(secret, "[redacted]")
+                error_body = re.sub(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [redacted]", error_body)
+                raw_event("model_http_error", http_request_id=request_id, body=error_body)
+            except Exception:
+                raw_event("model_http_error", http_request_id=request_id, body_unavailable=True)
+        resp._rivulet_raw_request_id = request_id
         return resp
 
     def _payload(self, messages, tools, temperature, max_tokens, stream=False):
@@ -691,7 +710,9 @@ class LLMClient:
                     if 300 <= resp.status_code < 400:
                         return LLMResponse(error=f"HTTP {resp.status_code} redirect blocked", stop_reason="error")
                     time.sleep(self.config.retry_delay * (attempt + 1)); continue
-                return self._parse(resp.json())
+                data = resp.json()
+                raw_event("model_response", http_request_id=getattr(resp, "_rivulet_raw_request_id", None), body=data)
+                return self._parse(data)
             except (EgressDenied, EgressSendUnknownError):
                 raise
             except Exception as e:
@@ -747,6 +768,8 @@ class LLMClient:
                 if interrupt_event is not None and interrupt_event.is_set():
                     stop = "interrupted"
                     break
+                if line:
+                    raw_event("model_stream_line", http_request_id=getattr(resp, "_rivulet_raw_request_id", None), line=line)
                 if not line or not line.startswith("data: "): continue
                 ds = line[6:].strip()
                 if ds == "[DONE]": break
@@ -790,7 +813,7 @@ class LLMClient:
         tool_calls = None
         if msg.get("tool_calls"):
             tool_calls = [ToolCallPayload(id=tc.get("id",f"call_{i}"), name=tc.get("function",{}).get("name",""), arguments=tc.get("function",{}).get("arguments","{}")) for i,tc in enumerate(msg["tool_calls"])]
-        return LLMResponse(content=msg.get("content") or "", tool_calls=tool_calls, usage=data.get("usage",{}), stop_reason=choices[0].get("finish_reason","stop"))
+        return LLMResponse(content=msg.get("content") or "", reasoning=msg.get("reasoning_content") or "", tool_calls=tool_calls, usage=data.get("usage",{}), stop_reason=choices[0].get("finish_reason","stop"))
 
 # ─── 多模态图片标记展开（配合 rivulet[vision] 的 view 工具） ─────────────
 # view 工具在结果中返回 "[IMAGE:<path>]" 标记；AgentLoop 每次请求前在
@@ -975,6 +998,13 @@ class AgentLoop:
             try: self.on_envelope(env)
             except: pass
 
+    def _dispatch_with_history(self, tc, args):
+        try:
+            return self.tool_dispatch(tc.name, args) if self.tool_dispatch else json.dumps({"error": "No dispatcher"})
+        except BaseException as exc:
+            raw_event("tool_exception", tool_call_id=tc.id, error_type=type(exc).__name__, error=str(exc))
+            raise
+
     @property
     def phase(self): return self._phase
 
@@ -985,6 +1015,7 @@ class AgentLoop:
         event_bus.publish(PhaseChangeEvent(from_phase=fr, to_phase=to, reason=reason))
         self._emit("phase_change", {"from": fr, "to": to, "reason": reason})
 
+    @trace_agent_execution
     def run(self, messages, stream=True) -> LoopResult:
         with self._lock:
             if self._phase != Phase.IDLE: return LoopResult(error=f"Agent busy: phase={self._phase}")
@@ -1093,6 +1124,7 @@ class AgentLoop:
                     _results = [None] * len(resp.tool_calls)
                     _lock = threading.Lock()
                     def _exec_tc(i, tc):
+                        raw_event("tool_call", tool_call_id=tc.id, name=tc.name, arguments=tc.arguments)
                         args = _load_tool_args(tc)
                         if args is None:
                             # 参数残缺（截断/JSON 无效）：注入显式错误，不执行工具
@@ -1100,14 +1132,18 @@ class AgentLoop:
                                               ensure_ascii=False)
                             with _lock:
                                 _results[i] = (tc.id, _err)
+                            raw_event("tool_result", tool_call_id=tc.id, result=_err)
                             return
                         self._emit("tool_call", {"name": tc.name, "args": args})
-                        r = self.tool_dispatch(tc.name, args) if self.tool_dispatch else json.dumps({"error": "No dispatcher"})
+                        r = self._dispatch_with_history(tc, args)
+                        raw_event("tool_result", tool_call_id=tc.id, result=r)
                         with _lock:
                             _results[i] = (tc.id, r)
                     _threads = []
+                    import contextvars
                     for i, tc in enumerate(resp.tool_calls):
-                        t = threading.Thread(target=_exec_tc, args=(i, tc), daemon=True)
+                        context = contextvars.copy_context()
+                        t = threading.Thread(target=context.run, args=(_exec_tc, i, tc), daemon=True)
                         t.start(); _threads.append(t)
                     for t in _threads: t.join()
                     # 记录未返回结果的情况
@@ -1120,6 +1156,7 @@ class AgentLoop:
                             full.append({"role": "tool", "tool_call_id": tc_id, "content": content})
                 else:
                     for tc in resp.tool_calls:
+                        raw_event("tool_call", tool_call_id=tc.id, name=tc.name, arguments=tc.arguments)
                         args = _load_tool_args(tc)
                         if args is None:
                             # 参数残缺（截断/JSON 无效）：注入显式错误，不执行工具
@@ -1127,7 +1164,8 @@ class AgentLoop:
                                                 ensure_ascii=False)
                         else:
                             self._emit("tool_call", {"name": tc.name, "args": args})
-                            result = self.tool_dispatch(tc.name, args) if self.tool_dispatch else json.dumps({"error": "No dispatcher"})
+                            result = self._dispatch_with_history(tc, args)
+                        raw_event("tool_result", tool_call_id=tc.id, result=result)
                         full.append({"role": "tool", "tool_call_id": tc.id, "content": result})
                 continue
             full.append({"role": "assistant", "content": resp.content})

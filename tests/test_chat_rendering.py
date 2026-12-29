@@ -60,3 +60,24 @@ def test_message_view_keeps_raw_copy_and_never_opens_link_automatically(monkeypa
     button.click()
     assert QApplication.clipboard().text() == "print(1)"
     view.close()
+
+
+def test_message_view_only_shows_code_controls_when_needed():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from rivulet.desktop.windows.message_view import MessageView
+
+    app = QApplication.instance() or QApplication([])
+    view = MessageView("正文")
+    view.show()
+    app.processEvents()
+    assert view._code_toolbar.isHidden()
+    assert view.browser.document().documentMargin() == 0
+    view.set_content("```python\nprint(1)\n```")
+    app.processEvents()
+    assert not view._code_toolbar.isHidden()
+    view.set_content("正在生成", streaming=True)
+    app.processEvents()
+    assert view._code_toolbar.isHidden()
+    view.close()

@@ -16,6 +16,22 @@ from rivulet.desktop.theme import palette
 from rivulet.desktop.windows.window_chrome import default_chrome_controller
 
 
+# QTextDocument supports a subset of CSS. Keep the typography in the document
+# so headings and paragraphs follow the same rules in every message.
+_MARKDOWN_STYLE = """
+    p { margin-top: 0; margin-bottom: 12px; }
+    h1 { font-size: 150%; font-weight: bold; margin-top: 18px; margin-bottom: 8px; }
+    h2 { font-size: 130%; font-weight: bold; margin-top: 16px; margin-bottom: 8px; }
+    h3 { font-size: 115%; font-weight: bold; margin-top: 14px; margin-bottom: 6px; }
+    h4, h5, h6 { font-weight: bold; margin-top: 12px; margin-bottom: 6px; }
+    ul, ol { margin-top: 4px; margin-bottom: 12px; }
+    li { margin-top: 2px; margin-bottom: 2px; }
+    blockquote { margin-top: 8px; margin-bottom: 12px; margin-left: 16px; }
+    pre { margin-top: 8px; margin-bottom: 12px; }
+    code, pre { font-family: Consolas, 'Courier New', monospace; }
+"""
+
+
 class MessageView(QWidget):
     """本地安全消息视图：由外层 QScrollArea 统一纵向滚动，避免嵌套滚动条吞事件。"""
 
@@ -36,6 +52,8 @@ class MessageView(QWidget):
         self.browser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.browser.setStyleSheet("background: transparent; border: none; padding: 0;")
+        self.browser.document().setDocumentMargin(0)
+        self.browser.document().setDefaultStyleSheet(_MARKDOWN_STYLE)
         option = self.browser.document().defaultTextOption()
         option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.browser.document().setDefaultTextOption(option)
@@ -44,9 +62,11 @@ class MessageView(QWidget):
         self.browser.document().documentLayout().documentSizeChanged.connect(
             lambda _: self._schedule_resize())
         layout.addWidget(self.browser)
-        self._code_actions = QHBoxLayout()
+        self._code_toolbar = QWidget(self)
+        self._code_actions = QHBoxLayout(self._code_toolbar)
         self._code_actions.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self._code_actions)
+        self._code_actions.setSpacing(6)
+        layout.addWidget(self._code_toolbar)
         self.set_content(text, streaming=streaming)
 
     def _open_link(self, url):
@@ -59,6 +79,7 @@ class MessageView(QWidget):
             item = self._code_actions.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+        has_codes = False
         if streaming:
             self.browser.setPlainText(text)
         else:
@@ -71,6 +92,7 @@ class MessageView(QWidget):
             safe_html, codes = render_markdown(text)
             self.browser.setHtml(safe_html)
             if codes:
+                has_codes = True
                 selection = QuietModelSelector(self)
                 selection.set_theme_colors(palette(default_chrome_controller().current_theme()))
                 for number in range(len(codes)):
@@ -81,6 +103,7 @@ class MessageView(QWidget):
                     codes[selection.currentData()]))
                 self._code_actions.addWidget(button)
         self._code_actions.addStretch(1)
+        self._code_toolbar.setVisible(has_codes)
         if self.isVisible():
             self._resize_document()
         else:

@@ -28,6 +28,36 @@ class _ReplyBridge(QObject):
     event = Signal(object)
 
 
+def _capabilities_icon(color: str) -> QIcon:
+    """Crossed wrench and screwdriver, drawn at the same scale as settings."""
+    from PySide6.QtGui import QPainterPath
+    pm = QPixmap(48, 48)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(2, 2)
+    p.setPen(QPen(QColor(color), 1.7, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    wrench = QPainterPath(QPointF(14, 4))
+    wrench.cubicTo(12, 2, 9, 3, 8, 5)
+    wrench.cubicTo(7, 7, 8, 9, 9, 10)
+    wrench.lineTo(3.5, 17.5)
+    wrench.cubicTo(2, 19.5, 4.5, 22, 6.5, 20)
+    wrench.lineTo(13, 13)
+    wrench.cubicTo(16, 14, 20, 12, 21, 9)
+    wrench.lineTo(17, 10)
+    wrench.lineTo(14, 7)
+    wrench.lineTo(15, 3.5)
+    p.drawPath(wrench)
+    p.drawLine(QPointF(3, 3), QPointF(8, 8))
+    p.drawLine(QPointF(14, 14), QPointF(18, 18))
+    p.drawLine(QPointF(17, 18), QPointF(20, 21))
+    p.drawLine(QPointF(18, 17), QPointF(21, 20))
+    p.end()
+    return QIcon(pm)
+
+
 def _model_settings_icon(color: str, size: int = 20) -> QPixmap:
     """紧凑模型设置图标（矢量绘制，不使用旧机器人或 Emoji）。"""
     pm = QPixmap(size, size)
@@ -316,7 +346,7 @@ class ChatWindow(QWidget):
             menu.addAction("删除对话", self._delete_conversation),
         ]
         menu.addSeparator()
-        menu.addAction("能力与上下文", self._open_capabilities)
+        menu.addAction("能力", self._open_capabilities)
         menu.addAction("设置", lambda _checked=False: self.settingsRequested.emit())
         actions.setMenu(menu)
         self._conversations.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -327,7 +357,9 @@ class ChatWindow(QWidget):
         quick.setToolTip("打开桌面助手，使用当前对话的模型")
         quick.clicked.connect(self.quickInputRequested.emit)
         side.addWidget(quick)
-        capabilities = QPushButton("能力与上下文")
+        capabilities = QPushButton("能力")
+        self._capabilities_button = capabilities
+        capabilities.setIconSize(QSize(18, 18))
         capabilities.setObjectName("ChatTasks")
         capabilities.setToolTip("管理记忆、知识库、技能和项目约定")
         capabilities.setMinimumHeight(36)
@@ -569,6 +601,7 @@ class ChatWindow(QWidget):
         self._conversation_menu_button.menu().set_theme(theme)
         self._settings_button.setIcon(QIcon(_model_settings_icon(c["text"], 24)))
         self._settings_button.setIconSize(QSize(18, 18))
+        self._capabilities_button.setIcon(_capabilities_icon(c["text"]))
         self._conversation_menu_button.setIcon(_message_action_icon("more", c["text"]))
         name = "light" if theme == "light" else "dark"
         deco, control, ring = c["decorative_border"], c["control_border"], c["focus_ring"]
@@ -917,7 +950,7 @@ class ChatWindow(QWidget):
         bubble.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
         bubble.setObjectName("UserBubble" if role == "user" else "AssistantBubble")
         available = max(160, self._scroll.viewport().width() - 24)
-        bubble.setFixedWidth(min(METRICS.reading_w, available))
+        bubble.setFixedWidth(min(METRICS.reading_w, round(available * .70) if role == "user" else available))
         body = QVBoxLayout(bubble)
         body.setContentsMargins(16, 12, 16, 12)
         heading = QLabel("你" if role == "user" else "Rivulet")
@@ -978,9 +1011,10 @@ class ChatWindow(QWidget):
                 continue
             user = row.findChild(QFrame, "UserBubble")
             assistant = row.findChild(QFrame, "AssistantBubble")
-            for bubble in (user, assistant):
-                if bubble is not None:
-                    bubble.setFixedWidth(min(METRICS.reading_w, available))
+            if user is not None:
+                user.setFixedWidth(min(METRICS.reading_w, round(available * .70)))
+            if assistant is not None:
+                assistant.setFixedWidth(min(METRICS.reading_w, available))
 
     def _add_message_action(self, row, kind: str, title: str, callback):
         button = QToolButton(self)

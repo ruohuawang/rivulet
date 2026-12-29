@@ -20,6 +20,7 @@ from rivulet.effects.transport import egress_context_scope
 from rivulet.stream.daemon_discovery import pid_alive, process_start_identity
 from rivulet.stream.llm import StreamLLM
 from rivulet.core import LLMConfig
+from rivulet.raw_history import raw_event, trace_chat_execution
 from rivulet.usage import normalize_usage, UsageAccumulator
 
 TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
@@ -673,15 +674,20 @@ class ChatService:
 
     def _run_computer(self, run, goal):
         run.computer_active = True
+        raw_event("computer_task_call", goal=goal)
+        def bind_task(tid):
+            raw_event("computer_task_link", task_id=tid, trace_prefix=f"cua-{tid}-")
+            self.store.bind_computer_task(run.id, tid)
         try:
             if hasattr(self.computer, "resume"):
                 raw = self.computer.run(goal, run.cancel, run.progress, attachments=run.attachments,
-                    bind=lambda tid: self.store.bind_computer_task(run.id, tid),
+                    bind=bind_task,
                     retry_cancel=run.retry_cancel, detach=run.detach)
             else:
                 raw = (self.computer.run(goal, run.cancel, run.progress, attachments=run.attachments)
                        if run.attachments else self.computer.run(goal, run.cancel, run.progress))
             result = json.loads(raw) if isinstance(raw, str) else raw
+            raw_event("computer_task_result", result=result)
             if result.get("status") == "pending" or run.detach.is_set():
                 raise _ComputerDetached("电脑任务状态已交由后台跟踪")
             return result
@@ -780,12 +786,14 @@ class ChatService:
                 self._active = None
             return status if committed else None
 
+    @trace_chat_execution
     def _execute(self, run: ChatRun, llm, guard, on_token=None) -> str:
         rid = run.id
         partial: list[str] = []
         usage_total = UsageAccumulator()
         try:
             cid, text, _, uid = self.store.request_input(rid)
+            raw_event("user_message", content=text, message_id=uid)
             if not self.store.mark_streaming(rid):
                 raise _CommitRejected("请求已不在待执行状态，拒绝开始生成")
             if run.cancel.is_set():

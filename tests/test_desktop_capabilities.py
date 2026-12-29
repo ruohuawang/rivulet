@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt
 
 from rivulet.desktop.chat import ChatStore, ChatService
 from rivulet.desktop.context import desktop_context
-from rivulet.desktop.windows.capabilities import CapabilitiesDialog
+from rivulet.desktop.windows.capabilities import CapabilitiesDialog, RawHistoryDialog
 from rivulet.desktop.windows.chat_window import ChatWindow
 from rivulet.knowledge import KnowledgeStore
 
@@ -83,6 +83,19 @@ def test_new_chat_menu_and_capabilities(app, tmp_path, monkeypatch):
     QTest.qWait(200)
     assert seen == [True]
     dialog = CapabilitiesDialog(store, "default", window)
-    assert dialog.findChild(QTabWidget).count() == 5
+    tabs = dialog.findChild(QTabWidget)
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["记忆", "知识库", "技能", "项目约定"]
+    assert window._capabilities_button.text() == "能力"
+    assert not window._capabilities_button.icon().isNull()
     dialog.close()
     window.close()
+
+
+def test_raw_history_browser(app, tmp_path):
+    record = tmp_path / "request.jsonl"
+    record.write_text('{"role":"assistant","content":"你好"}\n', encoding="utf-8")
+    dialog = RawHistoryDialog(tmp_path)
+    assert dialog.files.count() == 1
+    assert dialog.content.isReadOnly()
+    assert "你好" in dialog.content.toPlainText()
+    dialog.close()

@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from rivulet.core import WORKSPACE_ROOT
+from rivulet.raw_history import raw_event, trace_stream_execution
 from rivulet.effects.cancel import CancelToken
 from rivulet.effects.guard import GuardedExecutor
 from rivulet.stream.actions import ActionCommand, CoordMapper, LineActionParser
@@ -552,6 +553,8 @@ class StreamRuntime:
         return _unsub
 
     def _emit(self, etype: str, **data: Any) -> dict:
+        if etype.startswith(("action", "task.", "parse.")) or etype == "reflect":
+            raw_event("computer_event", type=etype, data=data)
         with self._ev_lock:
             # C01：多个运行时共享同一 Journal 时，事件 seq 必须全局唯一，
             # 否则 (task_id, seq) / event_id 冲突会被幂等丢弃（静默丢终态）。
@@ -1108,6 +1111,7 @@ class StreamRuntime:
             self._interrupt.clear()
 
     # ── 单任务执行 ──────────────────────────────────────────────
+    @trace_stream_execution
     def _run_task(self, item: dict) -> None:
         task_id, goal = item["id"], item["task"]
         with self._state_lock:

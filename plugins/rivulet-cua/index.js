@@ -117,7 +117,7 @@ export function apply(ctx, dependencies = {}) {
       if (closed || !existsSync(exe)) { resolve(); return }
       try {
         const { stdout } = await (dependencies.runFile || runFile)(exe, ['--version'], { windowsHide: true, timeout: 15000 })
-        if (stdout.trim() !== '1.0.1') throw new Error('Rivulet CUA requires Rivulet 1.0.1')
+        if (!/^1\.0\.\d+$/.test(stdout.trim()) || Number(stdout.trim().split('.')[2]) < 1) throw new Error('Rivulet CUA requires Rivulet 1.0.1 or newer in the 1.0 series')
         if (closed) { resolve(); return }
         const env = { ...process.env, RIVULET_DSH_ORB_URL: 'http://127.0.0.1:' + server.address().port,
           RIVULET_DSH_ORB_TOKEN: token }

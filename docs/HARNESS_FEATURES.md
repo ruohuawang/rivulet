@@ -92,7 +92,7 @@ DSH 的文件策略可启用先读后改，Shell 和持久终端可以使用平�
 | 连接器 | 来源适配器和浏览器可连接特定来源；GitHub 提交来源需按配置启用 | 飞书、钉钉、企业微信、腾讯会议、Linear、Notion、腾讯文档等连接器按需安装 |
 | 消息机器人 | 未见与 DSH IM 插件相同的机器人管理入口 | 飞书/Lark、QQ 等 IM 机器人接入属于实验性能力 |
 | 服务接口 | 本地 HTTP/SSE 提供任务、停止、状态、事件、配置与帧接口；常驻服务提供版本化任务与工作流接口 | Web 通过 RPC 和事件流连接 Host；SDK/ACP 提供独立客户端接口，实验性 LiveShare 可共享会话 |
-| 桥接 | `plugins/rivulet-cua` 可将任务与截图接入 DSH，依赖独立 Rivulet Windows 应用和可用的视觉模型 | 插件使用认证回环连接，截图可能进入 DSH 附件存储；需保持 DSH 和模型服务可用 |
+| 桥接 | `plugins/rivulet-cua` 可将任务与截图接入 DSH，依赖 Rivulet Windows 程序和可接收图像的 DSH 模型 | 插件使用认证回环连接，截图可能进入 DSH 附件存储；需保持 DSH 和模型服务可用 |
 
 ### 可选的协作与交互能力
 
@@ -131,7 +131,7 @@ DSH 使用其 README 中的 Node.js 安装要求。Web 启动命令如下。
 npx @deepseek-ai/dsh web
 ```
 
-使用 Rivulet CUA 桥接时，先安装完整的 Rivulet Windows 应用目录，再按 [桥接插件说明](../plugins/rivulet-cua/README.md) 安装匹配版本的插件。会话需要选择支持图像输入的模型。启用插件时空闲后台可能重启，活动任务存在时插件会拒绝替换后台。
+使用 Rivulet CUA 桥接时，先安装完整的 Rivulet Windows 应用目录，再按 [桥接插件说明](../plugins/rivulet-cua/README.md) 安装匹配版本的插件。会话需要选择支持图像输入的模型。启用插件后只启动悬浮球；DSH 管理对话和规划，Rivulet 提供桌面工具。多个对话打开时请在悬浮球选择目标。
 
 ## 进一步阅读
 

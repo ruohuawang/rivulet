@@ -140,6 +140,9 @@ class ChatStore:
                     db.execute("ALTER TABLE messages ADD COLUMN attachments_json TEXT")
                 db.execute("PRAGMA user_version=7")
             db.execute("INSERT OR IGNORE INTO projects VALUES ('default','默认项目',?)", (time.time(),))
+            db.execute("""CREATE TABLE IF NOT EXISTS project_directories (
+                project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                directory TEXT NOT NULL)""")
             # Older chats may predate project selection, or reference a removed
             # project. Keep them discoverable in the default project.
             columns = {r[1] for r in db.execute("PRAGMA table_info(conversations)")}
@@ -236,6 +239,23 @@ class ChatStore:
             return [tuple(r) for r in db.execute(
                 "SELECT id,name FROM projects ORDER BY CASE WHEN id='default' THEN 0 ELSE 1 END,created,id")]
 
+    def project_directory(self, pid: str) -> str | None:
+        with self._read() as db:
+            row = db.execute("SELECT directory FROM project_directories WHERE project_id=?", (pid,)).fetchone()
+            return row[0] if row else None
+
+    def set_project_directory(self, pid: str, directory: str | None):
+        from pathlib import Path
+        path = Path(directory).expanduser().resolve() if directory else None
+        if path is not None and not path.is_dir():
+            raise ValueError("项目目录不存在")
+        with self._write() as db:
+            if not db.execute("SELECT 1 FROM projects WHERE id=?", (pid,)).fetchone():
+                raise ValueError("项目不存在")
+            db.execute("DELETE FROM project_directories WHERE project_id=?", (pid,))
+            if path is not None:
+                db.execute("INSERT INTO project_directories VALUES (?,?)", (pid, str(path)))
+
     def create_project(self, name: str) -> str:
         name = name.strip()
         if not name:
@@ -266,6 +286,7 @@ class ChatStore:
                 db.execute("DELETE FROM chat_requests WHERE conversation_id=?", (cid,))
                 db.execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
             db.execute("DELETE FROM conversations WHERE project_id=?", (pid,))
+            db.execute("DELETE FROM project_directories WHERE project_id=?", (pid,))
             self._require_row(db.execute("DELETE FROM projects WHERE id=?", (pid,)), "项目")
 
     def conversations(self, pid: str):
@@ -797,6 +818,12 @@ class ChatService:
             messages = [{"role": role, "content": value}
                         for role, value in self.store.history(cid, before_user_message_id=uid)]
             messages.append({"role": "user", "content": text})
+            from rivulet.desktop.context import desktop_context
+            conversation = self.store.conversation(cid)
+            directory = self.store.project_directory(conversation[1]) if conversation else None
+            context = desktop_context(text, directory)
+            if context:
+                messages.insert(0, {"role": "system", "content": context})
             if run.attachments:
                 messages.insert(0, {"role": "system", "content":
                     "本轮有用户选取的本地附件，computer_task 可读取这些附件。"})

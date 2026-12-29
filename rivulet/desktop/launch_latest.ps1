@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$ShowChat,
     [switch]$ListOnly,
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'locations.json')
@@ -85,18 +85,8 @@ if ($null -eq $latest) {
     [void][System.Windows.MessageBox]::Show('未找到可用的 Rivulet 版本，请重新安装快捷方式。', 'Rivulet')
     exit 1
 }
-# Running applications cannot be upgraded in place. Never terminate a task.
-$old = @(Get-CimInstance Win32_Process -Filter "Name = 'Rivulet.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ine $latest.Path -and
-        ($candidates.ContainsKey($_.ExecutablePath) -or $_.ExecutablePath -match '\\release-v\d+\.\d+\.\d+\\Rivulet\\Rivulet\.exe$') })
-$old += @(Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '(?i)-m\s+rivulet\s+desktop' })
-if ($old.Count -gt 0) {
-    Add-Type -AssemblyName PresentationFramework
-    [void][System.Windows.MessageBox]::Show(
-        '旧版 Rivulet 仍在运行。请先结束任务并退出旧版，再启动新版。', 'Rivulet')
-    exit 1
-}
+# The desktop instance protocol handles a graceful handover to the new version.
+# Background daemons may remain attached to existing tasks.
 $arguments = @('desktop')
 if ($ShowChat) { $arguments += '--show-chat' }
 Start-Process -FilePath $latest.Path -ArgumentList $arguments -WorkingDirectory (Split-Path $latest.Path) -WindowStyle Hidden

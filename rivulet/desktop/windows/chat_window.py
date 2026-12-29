@@ -309,10 +309,15 @@ class ChatWindow(QWidget):
         actions.setAccessibleName("当前对话操作")
         actions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = SurfaceMenu(actions, theme=self._theme)
-        menu.addAction("重命名对话", self._rename_conversation)
-        menu.addAction("移动到项目", self._move_conversation)
-        menu.addAction("历史版本", self._history_versions)
-        menu.addAction("删除对话", self._delete_conversation)
+        self._conversation_actions = [
+            menu.addAction("重命名对话", self._rename_conversation),
+            menu.addAction("移动到项目", self._move_conversation),
+            menu.addAction("历史版本", self._history_versions),
+            menu.addAction("删除对话", self._delete_conversation),
+        ]
+        menu.addSeparator()
+        menu.addAction("能力与上下文", self._open_capabilities)
+        menu.addAction("设置", lambda _checked=False: self.settingsRequested.emit())
         actions.setMenu(menu)
         self._conversations.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._conversations.customContextMenuRequested.connect(self._conversation_context_menu)
@@ -322,6 +327,12 @@ class ChatWindow(QWidget):
         quick.setToolTip("打开桌面助手，使用当前对话的模型")
         quick.clicked.connect(self.quickInputRequested.emit)
         side.addWidget(quick)
+        capabilities = QPushButton("能力与上下文")
+        capabilities.setObjectName("ChatTasks")
+        capabilities.setToolTip("管理记忆、知识库、技能和项目约定")
+        capabilities.setMinimumHeight(36)
+        capabilities.clicked.connect(self._open_capabilities)
+        side.addWidget(capabilities)
         settings = QPushButton("设置")
         self._settings_button = settings
         settings.setObjectName("ChatTasks")
@@ -717,7 +728,8 @@ class ChatWindow(QWidget):
         old_cid = self._conversation_id
         self._drafts[self._draft_key] = self._input.toPlainText()
         self._conversation_id = cid
-        self._conversation_menu_button.setEnabled(bool(cid))
+        for action in self._conversation_actions:
+            action.setEnabled(bool(cid))
         self._draft_key = cid or f"new:{self._project_id}"
         self._input.setPlainText(self._drafts.get(self._draft_key, ""))
         rec = self.store.conversation(cid) if cid else None
@@ -998,6 +1010,11 @@ class ChatWindow(QWidget):
             self._update_selector_layout()
         if self._conversation_id and self._model.currentData() and self._conversation_id != self._busy_id:
             self.store.set_model(self._conversation_id, self._model.currentData())
+
+    def _open_capabilities(self, _checked=False):
+        from rivulet.desktop.windows.capabilities import CapabilitiesDialog
+        dialog = CapabilitiesDialog(self.store, self._project_id, self, theme=self._theme)
+        dialog.exec()
 
     def _manage_models(self):
         from rivulet.desktop.windows.model_settings import ModelSettingsDialog

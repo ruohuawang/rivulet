@@ -6,8 +6,8 @@ tool calls and final answer. The standalone Rivulet workbench is not launched.
 
 ## Install
 
-Use Windows, DSH 0.4.0-rc.1 and Rivulet 1.0.1. Extract the complete Windows
-application folder from the [release page](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.1).
+Use Windows, DSH 0.4.0-rc.1 and Rivulet 1.0.2. Extract the complete Windows
+application folder from the [release page](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.2).
 Set `RIVULET_EXE` to the full path of `Rivulet.exe` before starting DSH.
 The plugin also accepts an absolute executable path in
 `%LOCALAPPDATA%\Rivulet\dsh-bridge.json` under the `executable` key.
@@ -15,13 +15,13 @@ The plugin also accepts an absolute executable path in
 In DSH's Add plugin dialog, paste:
 
 ```text
-https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/rivulet-cua-1.0.1.tgz
+https://github.com/ruohuawang/rivulet/releases/download/v1.0.2/rivulet-cua-1.0.2.tgz
 ```
 
 Or run:
 
 ```powershell
-dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/rivulet-cua-1.0.1.tgz
+dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.0.2/rivulet-cua-1.0.2.tgz
 dsh web
 ```
 

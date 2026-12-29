@@ -85,6 +85,16 @@ class KnowledgeStore:
             return conn.execute("DELETE FROM records WHERE scope=? AND kind=? AND key=?",
                                 (scope, kind, key)).rowcount == 1
 
+    def records(self, kind: str, *, scope: str = "workspace") -> list[dict]:
+        """List all records for an explicit management view."""
+        self._validate(scope, kind, "list")
+        if not self.path.exists():
+            return []
+        with closing(self._connect()) as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM records WHERE scope=? AND kind=? ORDER BY updated DESC, key",
+                (scope, kind))]
+
     def search(self, query: str = "", *, scope: str = "workspace", kind: str | None = None,
                limit: int = 5, context_only: bool = False) -> list[dict]:
         if not scope.strip() or (kind is not None and kind not in KINDS):

@@ -56,11 +56,21 @@ def test_desktop_submit_contains_backend_error_and_reports_it():
     app._controller.submit.side_effect = RuntimeError("服务未连接")
     app._ambient = Mock()
     app._workbench = Mock()
+    app._ipc = Mock()
+    pending = []
+    app._ipc.submit.side_effect = lambda key, work, callback, **kwargs: (
+        pending.append((work, callback)) or True)
     app._on_submit(TaskDraft("hello"), from_workbench=True)
-    assert "服务未连接" in app._ambient.quick.set_status.call_args.args[0]
+    work, callback = pending.pop()
+    try:
+        work()
+    except RuntimeError as exc:
+        callback(None, str(exc), None)
     assert "服务未连接" in app._workbench.set_submit_status.call_args.args[0]
 
     app._controller.submit.side_effect = None
     app._controller.submit.return_value = "task1234"
     app._on_submit(TaskDraft("hello"), from_workbench=True)
+    work, callback = pending.pop()
+    callback(work(), None, None)
     assert app._workbench.set_submit_status.call_args.kwargs["accepted"] is True

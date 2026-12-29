@@ -4,8 +4,8 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 
 ## 安装 Windows 版
 
-1. 打开 [Rivulet 1.0.1 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.1)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/Rivulet-1.0.1-Windows-x64.zip)。
-2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.0.1`。保留 `Rivulet` 文件夹中的 `_internal`。
+1. 打开 [Rivulet 1.0.2 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.2)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.0.2/Rivulet-1.0.2-Windows-x64.zip)。
+2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.0.2`。保留 `Rivulet` 文件夹中的 `_internal`。
 3. 双击 `Rivulet\Rivulet.exe` 启动独立版。首次使用时，在设置中填写模型地址、模型 ID 和 API Key。
 4. 如需桌面快捷方式，在解压目录的 PowerShell 中运行：
 
@@ -22,20 +22,20 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 1. 将 `RIVULET_EXE` 设置为实际的 EXE 路径。以下 PowerShell 命令将它保存为当前用户环境变量。请替换示例路径。
 
    ```powershell
-   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.0.1\Rivulet\Rivulet.exe", "User")
-   $env:RIVULET_EXE = "C:\Apps\rivulet-1.0.1\Rivulet\Rivulet.exe"
+   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.0.2\Rivulet\Rivulet.exe", "User")
+   $env:RIVULET_EXE = "C:\Apps\rivulet-1.0.2\Rivulet\Rivulet.exe"
    ```
 
 2. 在 DSH 的「添加插件」中粘贴下面的 GitHub 地址，点击安装并启用。
 
    ```text
-   https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/rivulet-cua-1.0.1.tgz
+   https://github.com/ruohuawang/rivulet/releases/download/v1.0.2/rivulet-cua-1.0.2.tgz
    ```
 
    也可以在新开的终端中运行：
 
    ```powershell
-   dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/rivulet-cua-1.0.1.tgz
+   dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.0.2/rivulet-cua-1.0.2.tgz
    dsh web
    ```
 
@@ -63,6 +63,10 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m rivulet doctor
 .\.venv\Scripts\python.exe -m rivulet desktop
 ```
+
+## 桌面版的能力与上下文
+
+在独立版对话窗口左侧点击「能力与上下文」，或从右上角省略号菜单进入。可以管理记忆和知识记录、查看已发现的技能、为当前项目关联本地目录并查看 AGENTS.md。记录需要勾选允许在相关对话中使用，才会参与检索。DSH 插件由 DSH 管理对话，独立版的本地记录不会自动同步到 DSH。
 
 ## 记忆、知识和技能
 

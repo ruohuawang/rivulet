@@ -1,33 +1,38 @@
 # Rivulet CUA for DeepSeek Harness
 
-Windows integration for Rivulet 1.0.0 and DeepSeek Harness 0.4.0-rc.1.
-The target DSH source revision is a27af8b2726eccfcbdbffc1c79b5100248bb81bc.
+The plugin exposes the `rivulet_cua` desktop tool to DSH and starts a small
+Rivulet floating input window. DSH owns the model, conversation, planning,
+tool calls and final answer. The standalone Rivulet workbench is not launched.
 
-Install the complete Rivulet Windows application folder. The plugin checks
-that the executable reports version 1.0.0. It looks for RIVULET_EXE first,
-then the absolute executable path in %LOCALAPPDATA%\Rivulet\dsh-bridge.json,
-then %LOCALAPPDATA%\Rivulet\app\Rivulet.exe. Example configuration
+## Install
 
-    {"executable":"C:\\apps\\Rivulet\\Rivulet.exe"}
+Use Windows, DSH 0.4.0-rc.1 and Rivulet 1.0.1. Extract the complete Windows
+application folder from the [release page](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.1).
+Set `RIVULET_EXE` to the full path of `Rivulet.exe` before starting DSH.
+The plugin also accepts an absolute executable path in
+`%LOCALAPPDATA%\Rivulet\dsh-bridge.json` under the `executable` key.
 
-Install the bundle with
+In DSH's Add plugin dialog, paste:
 
-    dsh plugin --profile web add C:\path\to\rivulet-cua-1.0.0.tgz
+```text
+https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/rivulet-cua-1.0.1.tgz
+```
 
-The bundle is listed and enabled in the web profile's Plugins page. Start
-    dsh web
-and select a vision-capable model in a conversation. Use /cua <task> in that
-conversation or enter a task in Desktop Assistant. The most recent /cua
-conversation's model is used for subsequent desktop tasks. Before the first
-/cua invocation the bridge uses the last listed DSH agent's model, if available.
+Or run:
 
-The bridge uses an authenticated loopback endpoint. Screenshots are admitted
-through DSH's attachment store and may be retained under its storage policy.
-DSH and its selected model provider must remain available. The plugin reuses
-the normal Rivulet workspace and restarts an idle daemon to connect the bridge.
-It refuses to replace a daemon with an active task. Stop or finish the task
-before enabling the bundle. Disable the bundle before using a different local
-model. A busy daemon is not forcibly stopped during plugin cleanup.
+```powershell
+dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.0.1/rivulet-cua-1.0.1.tgz
+dsh web
+```
 
-An already running DSH host may retain the previous plugin until it restarts.
-Finish active desktop tasks before restarting DSH.
+Restart DSH if it was already running. Select an image-capable model in
+the conversation and enter `/cua <task>`. The floating input sends ordinary
+text to the selected live DSH conversation. If several conversations are open,
+select the intended one in the floating panel.
+
+Screenshots are admitted to DSH's attachment store. Its retention policy
+applies. The tool uses a fresh screenshot for each input action and returns
+another screenshot for the next step. DSH must remain running.
+
+Run `node --test bridge.test.js` to check the bridge. The package is distributed
+as a GitHub release attachment.

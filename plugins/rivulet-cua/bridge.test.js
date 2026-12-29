@@ -1,123 +1,84 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { toHarnessRequest } from './index.js'
+import { EventEmitter } from 'node:events'
+import { apply, resolveExecutable, userMessage } from './index.js'
 
-test('preserves system, text and screenshot through attachment admission', async () => {
-  const saved = []
-  const attachments = { async saveImage(input) { saved.push(input); return { attachmentId: 'test' } } }
-  const request = await toHarnessRequest({ messages: [
-    { role: 'system', content: 'system' },
-    { role: 'user', content: [{ type: 'text', text: 'goal' },
-      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
-  ] }, attachments)
-  assert.equal(request.system, 'system')
-  assert.equal(request.messages[0].content[0].text, '[user] goal')
-  assert.equal(request.messages[0].content[1].type, 'image')
-  assert.equal(saved[0].mediaType, 'image/png')
+test('messages have the DSH user message shape', () => {
+  const message = userMessage('hello')
+  assert.equal(message.role, 'user')
+  assert.deepEqual(message.source, { kind: 'user' })
+  assert.deepEqual(message.content, [{ type: 'text', text: 'hello' }])
+  assert.notEqual(message.id, userMessage('hello').id)
 })
 
-test('rejects remote images', async () => {
-  await assert.rejects(toHarnessRequest({ messages: [
-    { role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }
-  ] }, {}))
-})
-import http from 'node:http'
-import crypto from 'node:crypto'
-import { syncBuiltinESMExports } from 'node:module'
-import { apply } from './index.js'
-import { resolveExecutable } from './index.js'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
-test('resolves configured executable and honors the environment override', () => {
-  const root = mkdtempSync(join(tmpdir(), 'rivulet-cua-test-'))
-  const previous = process.env.RIVULET_EXE
-  try {
-    delete process.env.RIVULET_EXE
-    const executable = join(root, 'Rivulet.exe')
-    writeFileSync(join(root, 'dsh-bridge.json'), JSON.stringify({ executable }))
-    assert.equal(resolveExecutable(root), executable)
-    process.env.RIVULET_EXE = 'override.exe'
-    assert.equal(resolveExecutable(root), 'override.exe')
-  } finally {
-    if (previous === undefined) delete process.env.RIVULET_EXE
-    else process.env.RIVULET_EXE = previous
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('rejects an executable with the wrong version before preparing a daemon', async () => {
-  const previous = process.env.RIVULET_EXE
+test('only starts the orb and routes input and tools to DSH', async () => {
+  const old = process.env.RIVULET_EXE
   process.env.RIVULET_EXE = process.execPath
-  let command, cleanup
+  const sent = [], launches = [], calls = []
+  const agent = { id: 'session-one', session: { header: { origin: 'user', cwd: 'C:/work' } },
+    followup: message => sent.push(message) }
+  const other = { id: 'session-two', session: { header: { origin: 'user' } }, followup: () => assert.fail() }
+  const sub = { id: 'sub', session: { header: { origin: 'subagent' } } }
+  let tool, command, cleanup, env, section
+  const ctx = {
+    agents: { list: () => [agent, other, sub] },
+    tools: { register: t => { tool = t } },
+    commands: { register: c => { command = c } },
+    systemPrompt: { getSectionOrder: () => 1, section: s => { section = s } },
+    attachments: { saveImage: async () => ({ attachmentId: 'image' }) },
+    effect: fn => { cleanup = fn() },
+  }
   try {
-    apply({
-      commands: { register(value) { command = value } },
-      effect(fn) { cleanup = fn() },
-      agents: { list: () => [] },
-      llm: {}, attachments: {},
+    apply(ctx, {
+      runFile: async () => ({ stdout: '1.0.1' }),
+      spawn: (_exe, args, options) => {
+        launches.push(args); env = options.env
+        const child = new EventEmitter()
+        child.exitCode = null
+        child.kill = () => { child.exitCode = 0 }
+        return child
+      },
+      callTool: async (_exe, request) => {
+        calls.push(request)
+        return { image: 'AAAA', frame: { width: 100, height: 50, phys_width: 200, phys_height: 100 } }
+      },
     })
-    const result = await command.handler({ rawInput: 'test', signal: new AbortController().signal })
-    assert.equal(result.kind, 'error')
-    assert.match(result.text, /requires Rivulet 1\.0\.0/)
+    const result = await command.handler({ rawInput: '打开浏览器', agent })
+    assert.equal(result.kind, 'success')
+    assert.deepEqual(launches, [['--dsh-orb']])
+    assert.equal(sent[0].content[0].text, '/cua 打开浏览器')
+    assert.match(section.text, /rivulet_cua/)
+    const headers = { authorization: 'Bearer ' + env.RIVULET_DSH_ORB_TOKEN, 'content-type': 'application/json' }
+    const url = env.RIVULET_DSH_ORB_URL
+    assert.equal((await fetch(url + '/orb/sessions')).status, 403)
+    const sessions = await (await fetch(url + '/orb/sessions', { headers })).json()
+    assert.equal(sessions.sessions.length, 2)
+    assert.equal(sessions.selected, agent.id)
+    assert.equal((await fetch(url + '/orb/send', { method: 'POST', headers,
+      body: JSON.stringify({ session: agent.id, text: '继续' }) })).status, 200)
+    assert.equal(sent[1].content[0].text, '继续')
+    const execution = { agent, signal: new AbortController().signal }
+    const frame = await tool.execute({ action: 'screenshot' }, execution)
+    await assert.rejects(tool.execute({ action: 'click', x: 2, y: 3, frame_id: 'bad' }, execution), /screenshot/)
+    const next = await tool.execute({ action: 'click', x: 2, y: 3, frame_id: frame.frame_id }, execution)
+    assert.notEqual(next.frame_id, frame.frame_id)
+    assert.equal(calls[1].frame.width, 100)
+    assert.equal(tool.output.render({}, next)[1].type, 'image')
+    await assert.rejects(tool.execute({ action: 'click', frame_id: frame.frame_id }, execution), /screenshot/)
   } finally {
     if (cleanup) await cleanup()
-    if (previous === undefined) delete process.env.RIVULET_EXE
-    else process.env.RIVULET_EXE = previous
+    if (old === undefined) delete process.env.RIVULET_EXE
+    else process.env.RIVULET_EXE = old
   }
 })
 
-test('bridge authenticates and streams the selected DSH model', async () => {
-  const oldCreate = http.createServer, oldRandom = crypto.randomBytes
-  const oldExe = process.env.RIVULET_EXE
-  let server, cleanup, command, seen
-  process.env.RIVULET_EXE = 'C:/missing-rivulet-test.exe'
-  http.createServer = (...args) => (server = oldCreate(...args))
-  crypto.randomBytes = n => Buffer.alloc(n, 1)
-  syncBuiltinESMExports()
-  const selection = { provider: 'test', model: 'vision' }
-  const ctx = {
-    commands: { register(value) { command = value } },
-    effect(fn) { cleanup = fn() },
-    agents: { list: () => [{ model: { current: () => selection } }] },
-    attachments: { saveImage: async () => ({ attachmentId: 'image' }) },
-    llm: {
-      resolveModelInfo: async () => ({ context: { contextWindow: 64000 } }),
-      async *stream(request) {
-        seen = request
-        yield { type: 'text-delta', text: 'done' }
-        yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 5 } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      },
-    },
-  }
+test('executable path honors environment override', () => {
+  const old = process.env.RIVULET_EXE
   try {
-    apply(ctx)
-    if (!server.listening) await new Promise(resolve => server.once('listening', resolve))
-    const base = 'http://127.0.0.1:' + server.address().port
-    assert.equal(command.name, 'cua')
-    assert.equal((await fetch(base + '/v1/capabilities')).status, 403)
-    const headers = { authorization: 'Bearer ' + '01'.repeat(32), 'content-type': 'application/json' }
-    const metadata = await (await fetch(base + '/v1/capabilities', { headers })).json()
-    assert.equal(metadata.context_window, 64000)
-    const response = await fetch(base + '/v1/chat/completions', {
-      method: 'POST', headers, body: JSON.stringify({ stream: true, messages: [
-        { role: 'system', content: 'system' }, { role: 'user', content: 'task' },
-      ] }),
-    })
-    const body = await response.text()
-    assert.match(body, /done/)
-    assert.match(body, /\[DONE\]/)
-    assert.equal(seen.model, 'vision')
-    assert.equal(seen.provider, 'test')
-    assert.equal(seen.system, 'system')
+    process.env.RIVULET_EXE = 'C:/test/Rivulet.exe'
+    assert.equal(resolveExecutable('C:/root'), 'C:/test/Rivulet.exe')
   } finally {
-    if (cleanup) await cleanup()
-    http.createServer = oldCreate
-    crypto.randomBytes = oldRandom
-    if (oldExe === undefined) delete process.env.RIVULET_EXE
-    else process.env.RIVULET_EXE = oldExe
-    syncBuiltinESMExports()
+    if (old === undefined) delete process.env.RIVULET_EXE
+    else process.env.RIVULET_EXE = old
   }
 })

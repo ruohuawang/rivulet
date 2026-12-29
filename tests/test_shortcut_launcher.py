@@ -75,3 +75,5 @@ def test_install_updates_existing_links_by_default(tmp_path, monkeypatch):
     assert any(str(old_link) in command for command in commands)
     launcher = tmp_path / "Local" / "Rivulet" / "launcher" / "launch_latest.ps1"
     assert launcher.read_bytes().startswith(b"\xef\xbb\xbf")
+    link_commands = [command for command in commands if "CreateShortcut" in command]
+    assert all(str(launcher) in command and "{_quote" not in command for command in link_commands)

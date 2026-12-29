@@ -110,13 +110,14 @@ def install_shortcut(name: str = "Rivulet", *, update_existing: bool = True) -> 
                 links.extend(directory.rglob("Rivulet*.lnk"))
     for item in dict.fromkeys(links):
         show_chat = " --show-chat" if item.stem.lower().endswith("新版") else ""
+        launcher_args = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + str(script) + '"'
         # Preserve explicit chat behavior from existing links.
         ps = (
             "$ws = New-Object -ComObject WScript.Shell; "
             f"$s = $ws.CreateShortcut({_quote(item)}); "
             f"$chat = ($s.Arguments -match '--show-chat' -or {_quote(bool(show_chat))} -eq 'True'); "
             "$s.TargetPath = (Get-Command powershell.exe).Source; "
-            f"$s.Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + {_quote(script)} + '"'; "
+            f"$s.Arguments = {_quote(launcher_args)}; "
             "if ($chat) { $s.Arguments += ' -ShowChat' }; "
             f"$s.WorkingDirectory = {_quote(launcher)}; "
             f"if (Test-Path -LiteralPath {_quote(icon)}) {{ $s.IconLocation = {_quote(str(icon) + ',0')} }}; "

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import io
 import json
 import re
 import sys
+import threading
 from contextlib import redirect_stdout
 
 from rivulet.vision.background_win32 import BackgroundError, WindowApi
@@ -22,6 +24,41 @@ _PATTERNS = {
     "toggle": (10015, "IUIAutomationTogglePattern"),
     "select": (10010, "IUIAutomationSelectionItemPattern"),
 }
+
+
+def automation_call(api, method, window, request=None):
+    """UI Automation runs on a dedicated MTA thread, including in frozen builds."""
+    result = {}
+
+    def work():
+        initialized = False
+        ole = automation = None
+        try:
+            ole = ctypes.WinDLL("ole32")
+            ole.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            ole.CoInitializeEx.restype = ctypes.c_long
+            initialized = ole.CoInitializeEx(None, 0) in (0, 1)
+            if not initialized:
+                raise RuntimeError("Cannot initialize the UI Automation MTA")
+            sys.coinit_flags = 0
+            with api.physical_pixels():
+                automation = Automation()
+                result["value"] = (automation.tree(window), automation.complete) if method == "tree" else (
+                    automation.act(window, request), True)
+                automation = None
+        except BaseException as exc:
+            result["error"] = exc
+        finally:
+            automation = None
+            if initialized:
+                ole.CoUninitialize()
+
+    thread = threading.Thread(target=work, name="window-uia", daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in result:
+        raise result["error"]
+    return result["value"]
 
 
 class Automation:
@@ -178,10 +215,10 @@ def process_window(api, request):
         image.thumbnail((limit, limit))
         if request.get("include_uia", True):
             try:
-                automation = Automation()
-                result["elements"] = automation.tree(window)
+                elements, complete = automation_call(api, "tree", window)
+                result["elements"] = elements
                 result["uia_available"] = True
-                result["uia_complete"] = automation.complete
+                result["uia_complete"] = complete
             except Exception:
                 result["elements"] = []
                 result["uia_available"] = False
@@ -201,7 +238,7 @@ def process_window(api, request):
         result.update(image=base64.b64encode(output.getvalue()).decode("ascii"),
                       width=image.width, height=image.height, physical_width=size[0], physical_height=size[1])
     elif operation in {"action", "verify"}:
-        result = Automation().act(window, request)
+        result, _ = automation_call(api, "action", window, request)
     else:
         raise BackgroundError("INVALID_PARAMETERS", "Unknown helper operation")
     try:

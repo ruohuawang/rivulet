@@ -281,6 +281,9 @@ class CapabilitiesDialog(QDialog):
         open_folder = QPushButton("打开工作区技能目录")
         open_folder.clicked.connect(self.open_skill_folder)
         skill_actions.addWidget(open_folder)
+        teach_button = QPushButton("示范学习")
+        teach_button.clicked.connect(self.open_teach)
+        skill_actions.addWidget(teach_button)
         skill_actions.addStretch()
         skill_layout.addLayout(skill_actions)
         tabs.addTab(skill_page, "技能")
@@ -326,6 +329,10 @@ class CapabilitiesDialog(QDialog):
         directory = raw_history_dir()
         directory.mkdir(parents=True, exist_ok=True)
         RawHistoryDialog(directory, self, theme=self.theme).exec()
+
+    def open_teach(self):
+        from rivulet.desktop.windows.teach_dialog import TeachDialog
+        TeachDialog(self, theme=self.theme).exec()
 
     def refresh(self):
         directory = self.store.project_directory(self.project_id)

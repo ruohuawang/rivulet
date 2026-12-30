@@ -134,6 +134,10 @@ def build_runtime(cfg: Optional[dict] = None, args: Optional[argparse.Namespace]
             sc.fast_burst_steps = min(sc.fast_burst_steps, sc.max_steps)
         if getattr(args, "max_edge", None):
             sc.max_edge = int(args.max_edge)
+        if getattr(args, "background_window", None) is not None:
+            if args.background_window <= 0:
+                raise ValueError("后台窗口句柄必须为正数")
+            sc.background_hwnd = int(args.background_window)
         if getattr(args, "no_reflect", False):
             sc.reflect = False
         if getattr(args, "no_watch", False):
@@ -146,13 +150,40 @@ def build_runtime(cfg: Optional[dict] = None, args: Optional[argparse.Namespace]
         # dry-run/mock 无真实外部效应，允许演示；真实 CLI 无审批 UI，默认拒绝高风险动作。
         if sc.mock or sc.dry_run:
             approval = ApprovalBroker(callback=lambda _req: "allow_once")
+        elif sc.background_hwnd:
+            approval = ApprovalBroker(callback=_approve_background_window)
         else:
             approval = ApprovalBroker(callback=None)
     return build_guarded_stream_runtime(cfg=cfg, stream_config=sc, approval=approval)
 
 
+def _approve_background_window(request):
+    """Request task-scoped consent from an interactive Windows console."""
+    if sys.platform != "win32" or not sys.stdin.isatty():
+        return "deny"
+    import msvcrt
+    scope = getattr(request, "task_scope", {}) or {}
+    print(f"允许本任务操作窗口 {scope.get('app_identity', '')} "
+          f"(HWND {scope.get('target_hwnd', '')}, PID {scope.get('process_id', '')})？[y/N] ",
+          end="", flush=True)
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if msvcrt.kbhit():
+            key = msvcrt.getwch()
+            print()
+            return "allow_task" if key.lower() == "y" else "deny"
+        time.sleep(0.05)
+    print()
+    return "deny"
+
+
 def run_console(args: argparse.Namespace) -> int:
     """rivulet stream 子命令入口：单任务 / 服务 / 交互循环。返回进程退出码。"""
+    if getattr(args, "list_windows", False):
+        from rivulet.vision.background import BackgroundDesktop
+        for window in BackgroundDesktop().list_windows():
+            print(f"{window['hwnd']:#x}  PID {window['pid']}  {window['title']}")
+        return 0
     cfg = load_cfg()
     runtime = build_runtime(cfg, args)
     printer = EventPrinter(color=None, verbose=bool(getattr(args, "verbose", False)))

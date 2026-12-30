@@ -1,79 +1,73 @@
 # Rivulet CUA for DeepSeek Harness
 
-The plugin exposes the `rivulet_cua` desktop tool to DSH and starts a small
-Rivulet floating input window. DSH owns the model, conversation, planning,
-tool calls and final answer. The standalone Rivulet workbench is not launched.
+Rivulet 1.2.0 provides a Windows window-scoped computer-use bridge and Teach workflows for DeepSeek Harness (DSH). The DSH conversation plans and verifies actions. Rivulet handles window capture, background dispatch, and local authorization.
 
-## Install
+## Install from this checkout
 
-Use Windows, DSH 0.4.0-rc.1 and Rivulet 1.1.1. Extract the complete Windows
-application folder from the [release page](https://github.com/ruohuawang/rivulet/releases/tag/v1.0.3).
-Set `RIVULET_EXE` to the full path of `Rivulet.exe` before starting DSH.
-The plugin also accepts an absolute executable path in
-`%LOCALAPPDATA%\Rivulet\dsh-bridge.json` under the `executable` key.
+Use a complete Rivulet 1.2.0 Windows application folder or a Python development environment that can run the worker. The plugin requires a Rivulet executable with the `background_windows` capability. A 1.1.1 executable cannot run the background worker.
 
-In DSH's Add plugin dialog, paste:
-
-```text
-https://github.com/ruohuawang/rivulet/releases/download/v1.1.1/rivulet-cua-1.1.1.tgz
-```
-
-Or run:
+Set the executable path before starting DSH:
 
 ```powershell
-dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.1.1/rivulet-cua-1.1.1.tgz
+$env:RIVULET_EXE = 'C:\path\to\Rivulet\Rivulet.exe'
+dsh plugin --profile web add C:\path\to\rivulet\plugins\rivulet-cua
 dsh web
 ```
 
-Restart DSH if it was already running. Select an image-capable model in
-the conversation and enter `/cua <task>`. The floating input sends ordinary
-text to the selected live DSH conversation. If several conversations are open,
-select the intended one in the floating panel.
+Alternatively set an absolute `executable` path in `%LOCALAPPDATA%\Rivulet\dsh-bridge.json`. The environment variable takes precedence. Restart DSH after changing the configuration. The 1.2.0 source can also be packed with `npm pack` from this directory and the resulting local tarball installed with `dsh plugin --profile web add <tarball>`.
 
-## Observation-driven actions (1.1.1)
+The plugin targets DSH 0.4.0-rc.1 and Node 24.22.3 or newer. The floating input sends text to the selected live DSH conversation. Choose the intended conversation if several are open.
 
-Each result returns an `observation_token` (`obs1.<base64url>`), a backward
-compatible `frame_id` equal to that token, frame dimensions, an `action_id`,
-a status, and a fresh screenshot admitted to DSH's attachment store (its
-retention policy applies). Pass the latest `observation_token` or `frame_id`
-with one input action, then inspect the returned screenshot and status.
+## Operate a window
 
-Actions: `screenshot`, `click`, `right_click`, `double_click`, `move`, `drag`,
-`scroll`, `type`, `key`, plus `observe`, `wait_for_change` and `verify`
-(`verify` accepts an `expectation` object). Runtime validation is shared with
-the Python worker via `./schema.js` (`import { validateActionParams } from 'rivulet-cua/schema.js'`).
+Enter `/cua <task>` in DSH. The assistant lists windows with `rivulet_cua_window`, selects the intended handle, and requests local Windows permission. The user can decline. Selection is scoped to the current conversation. The background route sends window messages or uses UI Automation where supported. Some applications and elevated or protected windows cannot be controlled this way. Unsupported actions fail without moving the system cursor or falling back to foreground input.
 
-Action statuses are `NOT_EXECUTED`, `DISPATCHED`, `VERIFIED`, `UNKNOWN` and
-`FAILED`, alongside structured codes such as `STALE_OBSERVATION`,
-`INVALID_PARAMETERS`, `LEASE_HELD`, `BLOCKED_POLICY`, `TIMEOUT` and
-`ATTACHMENT_FAILED`. An expired or changed observation returns
-`STALE_OBSERVATION` with a fresh observation so the model can re-ground.
-`UNKNOWN` is returned as-is: observe before retrying, never replay blindly.
-If the attachment store fails to save an image, the text payload still carries
-the action status (including `UNKNOWN`) and an `attachment_error`.
+Use `rivulet_cua` with `observe` for compact window and UI Automation information, `find_element` to locate a control, and `screenshot` or `include_image: true` when visual evidence is needed. Each observation returns a short-lived token. Use the newest token and element ID for one action. Prefer `set_value`, `invoke`, or semantic `scroll` with an explicit expectation. An action without a checkable postcondition can remain `UNKNOWN`.
 
-## Persistent worker
+For example, after observing a writable element, use its actual ID and token:
 
-The bridge keeps one `Rivulet.exe --dsh-worker` process per plugin instance and
-exchanges NDJSON frames over stdin/stdout with `rivulet/integrations/dsh_worker.py`:
-a `hello` handshake negotiating `protocol: 1`, `type: "request"` frames with
-`method`/`params` and `request_id`, `ping`/`pong` plus `heartbeat` liveness,
-and `type: "response"` frames correlated by `request_id` (including structured
-errors such as `STALE_OBSERVATION`; `code: "OK"` denotes success).
-Transport errors, heartbeat loss, timeouts, aborts and worker exit all converge
-on one idempotent cleanup that rejects pending requests and kills the worker
-without replaying possibly executed actions.
-Set `RIVULET_CUA_LEGACY_TOOL=1` (or inject `dependencies.callTool`) to use the
-legacy `--dsh-tool` one-shot compatibility path.
+```json
+{
+  "action": "set_value",
+  "observation_token": "obs1.<token returned by observe>",
+  "element_id": "<current element ID>",
+  "value": "Example",
+  "expectation": { "value_matches": "Example" }
+}
+```
 
-Additional worker-backed tools: `rivulet_cua_lease` (acquire/renew/release/
-status/pause/resume), `rivulet_cua_state`, `rivulet_teach` (start/stop native
-recording, import video via FFmpeg, build trajectories and extract draft skills)
-and `rivulet_skill` (validate, version, trial-run and register skills). They add
-no second agent loop. DSH `/cua` authorization scope, host approval and the
-desktop lease remain authoritative; screen and video content is treated as
-untrusted data.
+`batch` runs up to five semantic steps. Each step needs a unique live `semantic_target` and an `expectation`. Execution stops on the first unverified result. For example:
 
-Run `node --test bridge.test.js` from this folder (or
-`node --test plugins/rivulet-cua/bridge.test.js` from the repo root) to check
-the bridge. The package is distributed as a GitHub release attachment.
+```json
+{
+  "action": "batch",
+  "observation_token": "obs1.<current token>",
+  "steps": [
+    {
+      "action": "invoke",
+      "semantic_target": { "automation_id": "saveButton" },
+      "expectation": { "target": { "name": "Saved" }, "exists": true }
+    }
+  ]
+}
+```
+
+The IDs and names above are illustrative. Inspect the target application first. If an action is `UNKNOWN`, inspect the resulting state and use `verify` with `previous_action_id` and a concrete expectation. The worker blocks further input while an action remains uncertain. Never blindly repeat a consequential action. `wait_for_change` can compare a selected window with a baseline token, but a visual change alone does not verify a specific outcome.
+
+Coordinate actions use the latest frame's pixel coordinates by default. Set `coord_space` to `norm1000` to use values from 0 to 1000 across the window frame. The bridge converts these values to frame pixels before dispatch. Semantic element IDs remain preferable when available.
+
+## Teach and reuse
+
+`rivulet_teach` can start a native recording for the selected `window_hwnd` after local approval. Use `pause`, `resume`, `stop`, or `cancel` as needed. Recording captures window-scoped evidence and native interaction metadata. Typed characters are not recorded. A demonstration containing text needs parameter values and explicit verification before replay.
+
+After stopping, use `trajectory`, then `extract_skill` with a `skill_id` and `goal`. `rivulet_skill` can save a draft, run a supervised `trial_run` with parameters, and register a successfully validated skill with local approval. Review the draft's targets and postconditions before trial. A trial stops when a target is ambiguous or a result cannot be verified.
+
+For video, `import_video` requires local approval and FFmpeg on PATH or configured for Rivulet. Use `trajectory` and `ordered_image_batch` with `offset` and `limit` from 1 to 3 to inspect timestamped frames. Plain video cannot establish native input coordinates or text. Supply reviewed `annotations` when extracting a draft from video, then add any missing expectations and perform a supervised trial. Video inferences remain subject to review.
+
+## Worker and tests
+
+The bridge uses one persistent `Rivulet.exe --dsh-worker` process per plugin instance. It negotiates protocol 1 and requires the `background_windows` capability. Requests carry the host conversation ID, and selection, observations, and task state are scoped to it. Cancellation is forwarded to the worker. A transport failure never automatically replays an action.
+
+`rivulet_cua_lease` and `rivulet_cua_state` expose scoped task controls and recovery information. Local approval and the emergency stop remain authoritative. `RIVULET_CUA_LEGACY_TOOL=1` explicitly selects the older one-shot foreground compatibility path. It does not provide the 1.2 background or Teach management workflow.
+
+Run `node --test bridge.test.js` in this directory to test the bridge. Run the Python worker and background tests from the repository root with `python -m pytest tests/test_dsh_worker.py tests/test_dsh_background.py tests/test_background_window.py`.

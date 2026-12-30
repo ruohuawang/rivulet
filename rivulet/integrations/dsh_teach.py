@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -263,10 +264,13 @@ def _normalize_window(obj: Any) -> dict:
         "verified": _attr(obj, "verified", False),
         "window_identity": _attr(obj, "window_identity", ""),
     }
-    rect = data.get("rect") or ()
+    rect = data.get("rect") or data.get("bounds") or ()
+    if isinstance(rect, dict):
+        rect = [rect.get(key, 0) for key in ("left", "top", "right", "bottom")]
     return {
         "hwnd": int(data.get("hwnd") or 0),
         "pid": int(data.get("pid") or 0),
+        "process_started": data.get("process_started"),
         "exe": str(data.get("exe") or data.get("exe_path") or data.get("app_identity") or ""),
         "app_identity": str(data.get("app_identity") or ""),
         "window_title": str(data.get("window_title") or data.get("title") or ""),
@@ -290,8 +294,14 @@ def _skill_path(skill_id: str, version: int, base_dir: Path) -> Path:
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=False),
-                    encoding="utf-8")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                     suffix=".tmp", delete=False) as temporary:
+        temporary.write(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=False))
+        temporary_path = Path(temporary.name)
+    try:
+        os.replace(temporary_path, path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
 
 def _read_json(path: Path) -> dict:
@@ -311,6 +321,7 @@ class TeachRecorder:
         self._active: Optional[dict] = None
         self._last_frame: Optional[str] = None
         self._seq = 0
+        self._native = None
 
     def _provider(self, override: Any = None) -> Any:
         if override is not None:
@@ -345,17 +356,39 @@ class TeachRecorder:
 
     def start_recording(self, session_id: str, goal: str, *,
                         sensitive_redaction: bool = True,
+                        native_window: Optional[int] = None,
                         provider: Any = None, capture: Optional[Callable] = None,
                         base_dir: Optional[str | Path] = None) -> dict:
         if self._active is not None:
             raise CuaError("RECORDING_ACTIVE", "A recording session is already active")
         sid = _safe_id(session_id, "session_id")
         wall, mono = self.clock()
+        native = None
+        window_ref = None
+        if native_window is not None:
+            if isinstance(native_window, bool) or not isinstance(native_window, int) or native_window <= 0:
+                raise CuaError("INVALID_PARAMETERS", "Select a window before recording")
+            from rivulet.vision.background import BackgroundDesktop
+            from rivulet.integrations.teach_native import NativeRecorder, masked_evidence
+            desktop = BackgroundDesktop()
+            window_ref = desktop.select_window(native_window)
+            # Never capture the full desktop during a scoped recording.
+            def capture_window(**_kwargs):
+                try:
+                    return masked_evidence(desktop.observe(window_ref, include_uia=True))
+                except Exception:
+                    return None
+            capture = capture_window
+            provider = object()
+            sensitive_redaction = True
+            native = NativeRecorder(desktop, window_ref, self.record_input)
         redactor = _Redactor(sensitive_redaction)
         root = Path(base_dir) if base_dir is not None else self.base_dir
         active_provider = self._provider(provider)
         active_capture = capture if capture is not None else self.capture
         window, uia = self._context("observe", {}, active_provider)
+        if window_ref is not None:
+            window = _normalize_window(window_ref)
         before = _capture(active_capture, seq=0, label="start")
         self._last_frame = before
         recording: dict = {
@@ -385,6 +418,15 @@ class TeachRecorder:
             "redactor": redactor,
         }
         self._seq = 0
+        if native is not None:
+            try:
+                native.start()
+                self._native = native
+                recording["native_hooks"] = True
+            except Exception:
+                self._active = None
+                self._last_frame = None
+                raise
         return recording
 
     def record_input(self, action: str, params: Optional[dict] = None, *,
@@ -478,6 +520,10 @@ class TeachRecorder:
         if self._active is None:
             raise CuaError("RECORDING_ACTIVE", "No active recording session")
         state = self._active
+        if self._native is not None:
+            self._native.stop()
+            state["recording"]["native_error"] = self._native._error
+            self._native = None
         recording = state["recording"]
         wall, mono = self.clock()
         final_frame = _capture(state["capture"], seq=self._seq + 1, label="stop")
@@ -494,6 +540,20 @@ class TeachRecorder:
         self._seq = 0
         return recording
 
+    def cancel_recording(self) -> None:
+        """Remove hooks and discard an unfinished recording."""
+        if self._native is not None:
+            self._native.stop()
+            self._native = None
+        self._active = None
+        self._last_frame = None
+        self._seq = 0
+
+    def pause_recording(self, paused: bool) -> None:
+        if self._native is None:
+            raise CuaError("RECORDING_ACTIVE", "No native recording is active")
+        self._native.pause(paused)
+
 
 _default_recorder: Optional[TeachRecorder] = None
 
@@ -506,6 +566,7 @@ def _recorder() -> TeachRecorder:
 
 
 def start_recording(session_id: str, goal: str, *, sensitive_redaction: bool = True,
+                    native_window: Optional[int] = None,
                     provider: Any = None, capture: Optional[Callable] = None,
                     base_dir: Optional[str | Path] = None,
                     clock: Optional[Callable[[], tuple[float, float]]] = None,
@@ -529,7 +590,8 @@ def start_recording(session_id: str, goal: str, *, sensitive_redaction: bool = T
         _default_recorder = target
     else:
         target = _recorder()
-    return target.start_recording(session_id, goal, sensitive_redaction=sensitive_redaction)
+    return target.start_recording(session_id, goal, sensitive_redaction=sensitive_redaction,
+                                   native_window=native_window)
 
 
 def record_input(action: str, params: Optional[dict] = None, **kwargs: Any) -> dict:
@@ -542,6 +604,14 @@ def record_event(event: dict) -> dict:
 
 def stop_recording() -> dict:
     return _recorder().stop_recording()
+
+
+def cancel_recording() -> None:
+    _recorder().cancel_recording()
+
+
+def pause_recording(paused: bool) -> None:
+    _recorder().pause_recording(paused)
 
 
 # ── Video import ──────────────────────────────────────────────────────
@@ -640,17 +710,24 @@ def import_video(video_path: str | Path, *, ffmpeg: Optional[str] = None,
         else _resolve_ffmpeg(ffmpeg)
     out = Path(output_dir) if output_dir is not None else Path(video_path).resolve().parent / "teach_frames"
     out.mkdir(parents=True, exist_ok=True)
+    # Each import owns a fresh directory. Previous frames must never be mixed
+    # into the current demonstration, even if an earlier extraction failed.
+    out = Path(tempfile.mkdtemp(prefix="import-", dir=out))
     threshold = max(0.0, min(1.0, float(scene_threshold)))
     fps = max(0.1, min(2.0, float(fallback_fps)))
+    scene_filter = f"select='eq(n,0)+gt(scene,{threshold})'"
     scene_dir = out / "scene"
     scene_dir.mkdir(parents=True, exist_ok=True)
     scene_cmd = [
         exe, "-hide_banner", "-loglevel", "info", "-i", str(video_path),
-        "-vf", f"select='gt(scene,{threshold})',showinfo",
-        "-vsync", "vcr", "-frame_pts", "1", "-y",
+        "-vf", f"{scene_filter},showinfo",
+        "-fps_mode", "vfr", "-frame_pts", "1", "-y",
         str(scene_dir / "scene_%d.jpg"),
     ]
     scene_result = _run_command(scene_cmd, runner)
+    if getattr(scene_result, "returncode", 0):
+        raise CuaError("FFMPEG_UNAVAILABLE", "FFmpeg scene extraction failed: "
+                       + (getattr(scene_result, "stderr", "") or "")[-800:])
     files = sorted(scene_dir.glob("scene_*.*"), key=_file_sort_key)
     times = _parse_frame_times(getattr(scene_result, "stderr", "") or "", files, fps)
     mode = "scene"
@@ -659,15 +736,20 @@ def import_video(video_path: str | Path, *, ffmpeg: Optional[str] = None,
         fps_dir.mkdir(parents=True, exist_ok=True)
         fps_cmd = [
             exe, "-hide_banner", "-loglevel", "info", "-i", str(video_path),
-            "-vf", f"fps={fps},showinfo", "-fps_mode", "vcr",
+            "-vf", f"fps={fps},showinfo", "-fps_mode", "vfr",
             "-frame_pts", "1", "-frames:v", str(max(1, int(max_fps_frames))), "-y",
             str(fps_dir / "fps_%06d.jpg"),
         ]
         fps_result = _run_command(fps_cmd, runner)
+        if getattr(fps_result, "returncode", 0):
+            raise CuaError("FFMPEG_UNAVAILABLE", "FFmpeg frame extraction failed: "
+                           + (getattr(fps_result, "stderr", "") or "")[-800:])
         fps_files = sorted(fps_dir.glob("fps_*.*"), key=_file_sort_key)
         fps_times = _parse_frame_times(getattr(fps_result, "stderr", "") or "", fps_files, fps)
         if len(fps_files) > len(files):
             files, times, mode = fps_files, fps_times, "fps"
+    if not files:
+        raise CuaError("INVALID_PARAMETERS", "FFmpeg produced no demonstration frames")
 
     ordered = sorted(zip(times, files), key=lambda pair: float(pair[0]))
     frames: list[dict] = []
@@ -754,7 +836,7 @@ def import_video(video_path: str | Path, *, ffmpeg: Optional[str] = None,
             "mode": mode,
             "scene_threshold": threshold,
             "fallback_fps": fps,
-            "scene_filter": f"select='gt(scene,{threshold})'",
+            "scene_filter": scene_filter,
             "frame_pts": True,
         },
         "frames": frames,
@@ -992,6 +1074,10 @@ def extract_skill(trajectory: dict, *, skill_id: str, goal: str,
     observed = [e for e in trajectory.get("observed_events", [])
                 if isinstance(e, dict) and e.get("action") in ALL_ACTIONS
                 and e.get("action") != "observe"]
+    # Video annotations are explicit human interpretations. Keep their
+    # provenance and timestamps when compiling the draft.
+    observed.extend(e for e in trajectory.get("annotations", []) if isinstance(e, dict))
+    observed.sort(key=lambda event: float(event.get("ts") or 0))
     steps: list[dict] = []
     evidence_list: list[dict] = []
     preconditions: list[str] = []
@@ -1014,6 +1100,14 @@ def extract_skill(trajectory: dict, *, skill_id: str, goal: str,
             text = step_params["text"]
             matched = next((name for name, spec in params_decl.items()
                             if isinstance(spec, dict) and spec.get("default") == text), None)
+            if text == "{input_value}":
+                # Native hooks intentionally never retain typed characters.
+                # Each field receives its own explicitly supplied parameter.
+                matched = f"input_{index + 1}"
+                while matched in params_decl:
+                    matched += "_"
+                params_decl[matched] = {"description": "Value to enter in the selected control",
+                                        "required": True}
             if matched is None and not params_decl:
                 matched = f"input_{len(params_decl) + 1}"
                 params_decl[matched] = {"default": text, "description": "Variable text input"}
@@ -1028,7 +1122,8 @@ def extract_skill(trajectory: dict, *, skill_id: str, goal: str,
         if target.get("automation_id"):
             pre.append(f"semantic control available: {target['automation_id']}")
         has_semantic = bool(target.get("automation_id")) and target["automation_id"] != _REDACTED
-        confidence = 0.9 if has_semantic else (0.6 if app else 0.35)
+        confidence = (float(obs.get("confidence", 0.6)) if obs.get("observed") is False
+                      else 0.9 if has_semantic else (0.6 if app else 0.35))
         if not has_semantic and hint is not None:
             ambiguous_steps.append({
                 "step_index": len(steps),
@@ -1045,8 +1140,11 @@ def extract_skill(trajectory: dict, *, skill_id: str, goal: str,
             "postcondition": [f"observed state change after {action} at ts={ts}"],
             "evidence": step_evidence,
             "confidence": confidence,
-            "observed": True,
+            "observed": obs.get("observed", True),
             "parameters": step_params,
+            "expectation": (obs.get("expectation") or {"value_matches": step_params["text"]}
+                            if action == "type" and str(step_params.get("text", "")).startswith("{{")
+                            else obs.get("expectation")),
         }
         steps.append(step)
 
@@ -1113,6 +1211,8 @@ def save_skill(skill: dict, *, base_dir: Optional[str | Path] = None) -> dict:
     skill_id = str(skill["id"])
     if not _SKILL_NAME_RE.fullmatch(skill_id):
         raise CuaError("SKILL_INVALID", "Invalid skill id")
+    if skill.get("status") != "draft":
+        raise CuaError("SKILL_INVALID", "Only draft skills may be saved")
     root = Path(base_dir) if base_dir is not None else default_base_dir()
     path = _skill_path(skill_id, int(skill["version"]), root)
     if path.exists():
@@ -1170,15 +1270,48 @@ def set_status(skill_id: str, version: int, status: str,
     if status not in _SKILL_STATUSES:
         raise CuaError("SKILL_INVALID", f"Invalid skill status: {status}")
     skill = load_skill(skill_id, version, base_dir=base_dir)
-    if skill.get("status") == "validated" and status == "draft":
+    if status == skill.get("status"):
+        return skill
+    if status != "disabled":
         raise CuaError("SKILL_INVALID",
-                       "Validated version is immutable; create a new draft version instead",
+                       "Validation requires a successful trial; create a new draft for revisions",
                        details={"id": skill_id, "version": version})
     updated = dict(skill)
     updated["status"] = status
     root = Path(base_dir) if base_dir is not None else default_base_dir()
+    _unregister_version(skill_id, version, root)
     _write_json(_skill_path(skill_id, int(version), root), updated)
     return updated
+
+
+def _promote_validated(skill_id: str, version: int, root: Path) -> dict:
+    skill = load_skill(skill_id, version, base_dir=root)
+    if skill.get("status") != "draft":
+        raise CuaError("SKILL_INVALID", "Only a draft can be validated")
+    updated = dict(skill, status="validated")
+    _write_json(_skill_path(skill_id, version, root), updated)
+    return updated
+
+
+def _unregister_version(skill_id: str, version: int, root: Path) -> None:
+    registry_path = root / "registrations.json"
+    registry = _read_json(registry_path) if registry_path.is_file() else {}
+    key = f"{skill_id}:{version}"
+    from rivulet.skill_loader import default_skill_roots
+    # Earlier versions registered into the default skills folder without an
+    # index. Only deactivate it when its descriptor identifies this version.
+    locations = list(registry.get(key, []))
+    if root.resolve() == default_base_dir().resolve():
+        locations.append(str(default_skill_roots()[-1] / skill_id))
+    for location in set(locations):
+        directory = Path(location)
+        descriptor, entry = directory / "descriptor.json", directory / "SKILL.md"
+        if descriptor.is_file() and entry.is_file():
+            data = _read_json(descriptor)
+            if data.get("id") == skill_id and data.get("version") == version:
+                entry.replace(directory / f"SKILL.disabled-v{version}.md")
+    if registry.pop(key, None) is not None:
+        _write_json(registry_path, registry)
 
 
 def next_version(skill_id: str, *, base_dir: Optional[str | Path] = None) -> int:
@@ -1212,10 +1345,22 @@ def _call_executor(executor: Callable, action: str, params: dict, step: dict) ->
     return executor(action, params, **_accepted_kwargs(executor, {"step": step}))
 
 
+def _substitute(value: Any, parameters: dict) -> Any:
+    if isinstance(value, str):
+        for name, replacement in parameters.items():
+            value = value.replace("{{" + name + "}}", str(replacement))
+        return value
+    if isinstance(value, dict):
+        return {key: _substitute(item, parameters) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_substitute(item, parameters) for item in value]
+    return value
+
+
 def trial_run(skill_id: str, version: int, *, executor: Callable,
               resolver: Callable, base_dir: Optional[str | Path] = None,
               postcondition_checker: Optional[Callable] = None,
-              parameters: Optional[dict] = None) -> dict:
+              parameters: Optional[dict] = None, strict: bool = False) -> dict:
     """Validate a skill against the live environment via semantic re-grounding.
 
     On success a draft is promoted to ``validated``. On failure a NEW draft
@@ -1224,7 +1369,45 @@ def trial_run(skill_id: str, version: int, *, executor: Callable,
     """
     skill = load_skill(skill_id, version, base_dir=base_dir)
     root = Path(base_dir) if base_dir is not None else default_base_dir()
+    if skill.get("status") == "disabled":
+        raise CuaError("SKILL_INVALID", "Disabled skills cannot be executed")
     overrides = dict(parameters or {})
+    declarations = skill.get("parameters") or {}
+    if isinstance(declarations, dict):
+        for name, declaration in declarations.items():
+            if name in overrides or not isinstance(declaration, dict):
+                continue
+            if "default" in declaration:
+                overrides[name] = declaration["default"]
+            elif declaration.get("required"):
+                raise CuaError("SKILL_INVALID", f"Missing required skill parameter: {name}")
+    if strict:
+        for index, step in enumerate(skill["steps"]):
+            target = step.get("target") or {}
+            expectation = _substitute(step.get("expectation"), overrides)
+            args = _substitute(step.get("parameters") or {}, overrides)
+            if step.get("action") not in {"click", "right_click", "double_click", "type", "scroll"}:
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} has no executable action")
+            if not (target.get("automation_id") or target.get("name")):
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} needs a semantic target")
+            if not isinstance(expectation, dict) or not (
+                "window_title" in expectation or "value_matches" in expectation
+                or (isinstance(expectation.get("target"), dict)
+                    and expectation.get("property") in {"name", "enabled", "focused", "role"}
+                    and "equals" in expectation)
+            ):
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} needs a verifiable postcondition")
+            if "value_matches" in expectation and step["action"] != "type":
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} cannot verify a text value")
+            if step["action"] == "type" and not isinstance(args.get("text"), str):
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} needs text")
+            if step["action"] == "scroll" and (
+                type(args.get("clicks")) is not int or not 1 <= abs(args["clicks"]) <= 20
+            ):
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} needs a valid scroll amount")
+            serialized = json.dumps([args, expectation], ensure_ascii=False)
+            if "{{" in serialized or _REDACTED in serialized or "{input_value}" in serialized:
+                raise CuaError("SKILL_INVALID", f"Step {index + 1} contains unresolved values")
     step_results: list[dict] = []
     evidence: list[dict] = []
     failure: Optional[dict] = None
@@ -1236,13 +1419,14 @@ def trial_run(skill_id: str, version: int, *, executor: Callable,
             resolved = {"resolved": False, "reason": "resolver returned no grounding"}
         resolved_ok = bool(resolved.get("resolved", resolved.get("x") is not None)) \
             and resolved.get("ok") is not False
-        step_params = dict(step.get("parameters") or {})
-        for name, value in overrides.items():
-            if isinstance(step_params.get("text"), str) and "{{" + name + "}}" in step_params["text"]:
-                step_params["text"] = step_params["text"].replace("{{" + name + "}}", str(value))
+        step_params = _substitute(dict(step.get("parameters") or {}), overrides)
+        live_step = dict(step, expectation=_substitute(step.get("expectation"), overrides))
         if resolved.get("x") is not None and resolved.get("y") is not None:
             step_params["x"] = resolved["x"]
             step_params["y"] = resolved["y"]
+        for field in ("element_id", "observation_token"):
+            if resolved.get(field) is not None:
+                step_params[field] = resolved[field]
         step_params["target"] = step["target"]
         if step.get("coordinate_hint") is not None:
             step_params["coordinate_hint"] = step["coordinate_hint"]
@@ -1250,7 +1434,7 @@ def trial_run(skill_id: str, version: int, *, executor: Callable,
         result: Any = {"ok": False, "error": "semantic target could not be resolved"}
         if resolved_ok:
             try:
-                result = _call_executor(executor, step["action"], step_params, step)
+                result = _call_executor(executor, step["action"], step_params, live_step)
             except Exception as exc:
                 result = {"ok": False, "error": str(exc)}
         result_dict = result if isinstance(result, dict) else {"ok": bool(result)}
@@ -1293,7 +1477,7 @@ def trial_run(skill_id: str, version: int, *, executor: Callable,
     if ok:
         status = "validated"
         if skill.get("status") != "validated":
-            skill = set_status(skill_id, version, "validated", base_dir=root)
+            skill = _promote_validated(skill_id, version, root)
     else:
         new_version = next_version(skill_id, base_dir=root)
         draft = dict(skill)
@@ -1333,6 +1517,10 @@ def register_validated_skill(skill_id: str, version: int, *, host: Any = None,
         skills_root = default_skill_roots()[-1]
     directory = Path(skills_root) / skill_id
     directory.mkdir(parents=True, exist_ok=True)
+    if (directory / "SKILL.md").exists():
+        descriptor_path = directory / "descriptor.json"
+        if not descriptor_path.is_file() or _read_json(descriptor_path).get("id") != skill_id:
+            raise CuaError("SKILL_INVALID", "A different skill already uses this directory")
     description = " ".join(str(skill.get("goal") or skill_id).split())[:500] or skill_id
     descriptor = dict(skill)
     descriptor["schema_version"] = SCHEMA_VERSION
@@ -1351,6 +1539,15 @@ def register_validated_skill(skill_id: str, version: int, *, host: Any = None,
     front = f"---\nname: {skill_id}\ndescription: {description.replace(chr(10), ' ')}\n---\n"
     skill_md = directory / "SKILL.md"
     skill_md.write_text(front + body, encoding="utf-8")
+    root = Path(base_dir) if base_dir is not None else default_base_dir()
+    registry_path = root / "registrations.json"
+    registry = _read_json(registry_path) if registry_path.is_file() else {}
+    key = f"{skill_id}:{version}"
+    locations = registry.setdefault(key, [])
+    location = str(directory.resolve())
+    if location not in locations:
+        locations.append(location)
+    _write_json(registry_path, registry)
 
     host_result = None
     if host is not None:

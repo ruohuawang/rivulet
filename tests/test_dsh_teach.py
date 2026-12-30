@@ -117,7 +117,7 @@ def make_native_recording(tmp_path: Path):
 # ── Native recording ──────────────────────────────────────────────────
 def test_native_recording_timestamps_uia_keyframes_and_redaction(tmp_path):
     rec = make_native_recording(tmp_path)
-    assert rec["schema_version"] == "1.1.1"
+    assert rec["schema_version"] == cua_schema.SCHEMA_VERSION
     assert rec["source"] == "native"
     assert Path(rec["path"]).is_file()
     assert Path(rec["path"]).parent == tmp_path / "recordings"
@@ -166,8 +166,8 @@ def test_video_import_adaptive_scene_sampling_and_timestamps(tmp_path, monkeypat
     assert result["source"] == "video"
     assert result["sampling"]["mode"] == "scene"
     cmd = runner.calls[0]
-    assert "select='gt(scene,0.15)'" in " ".join(cmd)
-    assert "-vsync" in cmd and "vcr" in cmd
+    assert "select='eq(n,0)+gt(scene,0.15)'" in " ".join(cmd)
+    assert "-fps_mode" in cmd and "vfr" in cmd
     assert "-frame_pts" in cmd and "1" in cmd
     assert "showinfo" in " ".join(cmd)
 
@@ -199,7 +199,7 @@ def test_video_import_fps_fallback_and_missing_ffmpeg(tmp_path, monkeypatch):
     assert len(result["frames"]) == 2
     fallback_cmd = runner.calls[-1]
     assert "fps=1.0" in " ".join(fallback_cmd)
-    assert "-fps_mode" in fallback_cmd and "vcr" in fallback_cmd
+    assert "-fps_mode" in fallback_cmd and "vfr" in fallback_cmd
     assert "showinfo" in " ".join(fallback_cmd)
 
     monkeypatch.delenv("RIVULET_FFMPEG", raising=False)
@@ -212,7 +212,7 @@ def test_video_import_fps_fallback_and_missing_ffmpeg(tmp_path, monkeypatch):
 # ── Trajectories ──────────────────────────────────────────────────────
 def test_native_trajectory_separation_and_image_batch(tmp_path):
     traj = teach.build_trajectory(make_native_recording(tmp_path))
-    assert traj["schema_version"] == "1.1.1"
+    assert traj["schema_version"] == cua_schema.SCHEMA_VERSION
     assert traj["source"] == "native"
     assert len(traj["observed_events"]) == 4
     assert len(traj["inferred_events"]) == 4
@@ -301,7 +301,9 @@ def test_registry_statuses_and_validated_version_immutability(tmp_path):
     )
     teach.save_skill(skill, base_dir=tmp_path)
     assert teach.load_skill("RegistryDemo", 1, base_dir=tmp_path)["status"] == "draft"
-    assert teach.set_status("RegistryDemo", 1, "validated", base_dir=tmp_path)["status"] == "validated"
+    with pytest.raises(cua_schema.CuaError):
+        teach.set_status("RegistryDemo", 1, "validated", base_dir=tmp_path)
+    assert teach._promote_validated("RegistryDemo", 1, tmp_path)["status"] == "validated"
     with pytest.raises(cua_schema.CuaError) as exc:
         teach.set_status("RegistryDemo", 1, "draft", base_dir=tmp_path)
     assert exc.value.code == "SKILL_INVALID"
@@ -377,7 +379,7 @@ def test_register_validated_skill_rejects_draft_accepts_validated(tmp_path):
     assert exc.value.code == "SKILL_INVALID"
     assert not host_calls
 
-    teach.set_status("HostDemo", 1, "validated", base_dir=tmp_path)
+    teach._promote_validated("HostDemo", 1, tmp_path)
     registered = teach.register_validated_skill(
         "HostDemo", 1, base_dir=tmp_path,
         skills_root=tmp_path / "host_skills", host=host_calls.append,

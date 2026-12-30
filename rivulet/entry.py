@@ -89,6 +89,9 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--dry-run", action="store_true", help="使用真实模型，但桌面动作只记录不执行")
     ps.add_argument("--max-steps", type=int, default=None, help="单任务最大快循环步数")
     ps.add_argument("--max-edge", type=int, default=None, help="模型帧长边像素上限")
+    ps.add_argument("--background-window", type=lambda value: int(value, 0), default=None,
+                    help="使用指定 HWND 的后台窗口输入，支持十进制或十六进制")
+    ps.add_argument("--list-windows", action="store_true", help="列出可选择的 Windows 窗口")
     ps.add_argument("--no-reflect", action="store_true", help="关闭慢思考验证（纯快循环）")
     ps.add_argument("--no-watch", action="store_true", help="关闭后台屏幕观察线程")
     ps.add_argument("--no-save", action="store_true", help="不把屏幕帧落盘")

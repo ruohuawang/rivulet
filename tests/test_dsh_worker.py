@@ -141,8 +141,8 @@ def test_hello_and_protocol_negotiation(tmp_path, monkeypatch):
     messages = env["sink"].messages()
     hello = messages[0]
     assert set(hello) == {"type", "protocol", "version", "capabilities"}
-    assert hello["type"] == "hello" and hello["protocol"] == 1 and hello["version"] == "1.1.1"
-    assert messages[1]["code"] == "OK" and messages[1]["version"] == "1.1.1"
+    assert hello["type"] == "hello" and hello["protocol"] == 1 and hello["version"] == "1.2.0"
+    assert messages[1]["code"] == "OK" and messages[1]["version"] == "1.2.0"
     assert messages[2]["code"] == "WORKER_ERROR"
     assert messages[3]["request_id"] == "p-1" and messages[3]["pong"] is True
     assert messages[4]["request_id"] == "bye-1"
@@ -349,14 +349,14 @@ def test_worker_teach_and_skill_methods(tmp_path, monkeypatch):
         "op": "set_status", "skill_id": "open_notepad", "version": 1,
         "status": "validated", "base_dir": str(tmp_path / "teach"),
     }))
-    assert promoted["skill"]["status"] == "validated"
+    assert promoted["code"] in ("SKILL_INVALID", "BLOCKED_POLICY")
     registered = worker.handle_request(request("skill", {
         "op": "register", "skill_id": "open_notepad", "version": 1,
         "base_dir": str(tmp_path / "teach"),
         "skills_root": str(tmp_path / "host_skills"),
     }))
-    assert registered["code"] == "OK"
-    assert (tmp_path / "host_skills" / "open_notepad" / "SKILL.md").is_file()
+    assert registered["code"] == "SKILL_INVALID"
+    assert not (tmp_path / "host_skills" / "open_notepad" / "SKILL.md").exists()
 
 
 def test_worker_blocks_sensitive_text_before_dispatch(tmp_path, monkeypatch):
@@ -402,11 +402,11 @@ def test_worker_teach_and_skill_methods(tmp_path, monkeypatch):
         "op": "set_status", "skill_id": "open_notepad", "version": 1,
         "status": "validated", "base_dir": str(tmp_path / "teach"),
     }))
-    assert promoted["skill"]["status"] == "validated"
+    assert promoted["code"] in ("SKILL_INVALID", "BLOCKED_POLICY")
     registered = worker.handle_request(request("skill", {
         "op": "register", "skill_id": "open_notepad", "version": 1,
         "base_dir": str(tmp_path / "teach"),
         "skills_root": str(tmp_path / "host_skills"),
     }))
-    assert registered["code"] == "OK"
-    assert (tmp_path / "host_skills" / "open_notepad" / "SKILL.md").is_file()
+    assert registered["code"] == "SKILL_INVALID"
+    assert not (tmp_path / "host_skills" / "open_notepad" / "SKILL.md").exists()

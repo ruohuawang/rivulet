@@ -261,6 +261,10 @@ class DesktopLease:
         active = self._active(rec)
         if not active or active.get("paused"):
             return rec
+        # Window messages do not use the system input queue. Activity in
+        # another window is allowed while a background lease is held.
+        if active.get("mode") == "background" and not self._emergency_paused():
+            return rec
         if not self.physical_input_detected(active):
             return rec
         active["paused"] = True
@@ -289,7 +293,8 @@ class DesktopLease:
         return bool(info.get("held") and info.get("owner") != owner)
 
     def acquire(self, owner: str, session_id: str = "", run_id: str = "",
-                ttl_s: float = DEFAULT_TTL_S, wait_s: float = 0) -> dict:
+                ttl_s: float = DEFAULT_TTL_S, wait_s: float = 0,
+                mode: str = "foreground") -> dict:
         if not owner:
             return {"acquired": False, "code": "LEASE_HELD", "error": "owner is required"}
         ttl = max(1.0, float(ttl_s))
@@ -306,6 +311,7 @@ class DesktopLease:
                         probe = now
                     record = {
                         "owner": str(owner),
+                        "mode": "background" if mode == "background" else "foreground",
                         "session_id": str(session_id or ""),
                         "run_id": str(run_id or ""),
                         "acquired_at": now,

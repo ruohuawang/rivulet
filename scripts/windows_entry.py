@@ -22,6 +22,9 @@ def _shutdown_idle_daemon(connector, client):
 
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--dsh-window-helper"]:
+        from rivulet.vision.background_helper import main as window_helper_main
+        return window_helper_main()
     if args[:1] == ["--dsh-orb"]:
         from rivulet.integrations.dsh_orb import main as orb_main
         return orb_main()

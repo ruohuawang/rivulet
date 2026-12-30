@@ -1,6 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files
 
+# UI Automation's generated typelib wrapper depends on the Windows SDK and
+# comtypes version on the build machine. Generate and collect that wrapper.
+from comtypes.client import GetModule
+uia_module = GetModule('UIAutomationCore.dll')
+uia_imports = [uia_module.__name__, uia_module.__wrapper_module__.__name__]
+
 datas = []
 # Ship runtime resources only. Evaluation outputs and the independently
 # installed Canvas assets may contain private development material.
@@ -21,7 +27,13 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=['rivulet.stream.daemon_main', 'rivulet.desktop.app', 'rivulet.canvas.manager', 'rivulet.desktop.shortcut', 'pyautogui', 'pyperclip'],
+    hiddenimports=[
+        'rivulet.stream.daemon_main', 'rivulet.desktop.app', 'rivulet.canvas.manager',
+        'rivulet.desktop.shortcut', 'rivulet.integrations.dsh_background',
+        'rivulet.vision.background', 'rivulet.vision.background_helper',
+        'rivulet.integrations.teach_native', 'comtypes.client',
+        'pyautogui', 'pyperclip',
+    ] + uia_imports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

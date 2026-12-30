@@ -2,16 +2,16 @@
 // rivulet/integrations/cua_schema.py). The local driver remains authoritative.
 
 export const PROTOCOL_VERSION = 1
-export const SCHEMA_VERSION = '1.1.1'
+export const SCHEMA_VERSION = '1.2.0'
 export const OBSERVATION_TTL_S = 15
 export const MAX_TEXT_LENGTH = 10000
 export const MAX_SCROLL_CLICKS = 20
 export const DEFAULT_REQUEST_TIMEOUT_MS = 60000
 
 export const LEGACY_ACTIONS = ['screenshot', 'click', 'right_click', 'double_click', 'move', 'drag', 'scroll', 'type', 'key']
-export const INPUT_ACTIONS = LEGACY_ACTIONS.filter(a => a !== 'screenshot')
-export const OBSERVATION_ACTIONS = ['observe', 'wait_for_change', 'verify']
-export const ALL_ACTIONS = [...LEGACY_ACTIONS, ...OBSERVATION_ACTIONS]
+export const INPUT_ACTIONS = [...LEGACY_ACTIONS.filter(a => a !== 'screenshot'), 'invoke', 'set_value', 'batch']
+export const OBSERVATION_ACTIONS = ['observe', 'wait_for_change', 'verify', 'find_element']
+export const ALL_ACTIONS = [...LEGACY_ACTIONS, 'invoke', 'set_value', 'batch', ...OBSERVATION_ACTIONS]
 export const ACTION_STATUSES = ['NOT_EXECUTED', 'DISPATCHED', 'VERIFIED', 'UNKNOWN', 'FAILED']
 export const ERROR_CODES = [
   'STALE_OBSERVATION', 'INVALID_PARAMETERS', 'UNSUPPORTED_ACTION',
@@ -52,8 +52,13 @@ function finite(value, name) {
   return value
 }
 
-function coordinate(value, name, limit) {
+function coordinate(value, name, limit, space = 'frame') {
   const n = finite(value, name)
+  if (space === 'norm1000') {
+    if (n < 0 || n > 1000) throw new CuaError('INVALID_PARAMETERS', `${name} must be in 0..1000`)
+    return n * Math.max(0, limit - 1) / 1000
+  }
+  if (space !== 'frame') throw new CuaError('INVALID_PARAMETERS', 'coord_space must be frame or norm1000')
   if (n < 0 || n >= limit) throw new CuaError('INVALID_PARAMETERS', `${name} 超出最近截图范围 (0..${limit - 1})`)
   return n
 }
@@ -79,7 +84,24 @@ export function validateActionParams(action, args = {}, frame = null) {
     return { action, args: { expectation: params.expectation || {} } }
   }
   if (action === 'observe') return { action, args: { region: params.region } }
+  if (action === 'find_element') return { action, args: { semantic_target: params.semantic_target } }
   if (action === 'screenshot') return { action, args: {} }
+  if (action === 'batch') {
+    if (!Array.isArray(params.steps) || !params.steps.length || params.steps.length > 5) {
+      throw new CuaError('INVALID_PARAMETERS', 'A batch requires 1 to 5 steps')
+    }
+    return { action, args: { steps: params.steps } }
+  }
+  if (['invoke', 'set_value'].includes(action) ||
+      (params.element_id && ['click', 'right_click', 'double_click', 'move', 'scroll'].includes(action))) {
+    if (typeof params.element_id !== 'string' || !params.element_id) {
+      throw new CuaError('INVALID_PARAMETERS', 'A current element_id is required')
+    }
+    if (action === 'set_value' && !['string', 'number', 'boolean'].includes(typeof params.value)) {
+      throw new CuaError('INVALID_PARAMETERS', 'A scalar value is required')
+    }
+    return { action, args: { element_id: params.element_id } }
+  }
 
   const width = Number(frame?.width || 0)
   const height = Number(frame?.height || 0)
@@ -90,13 +112,13 @@ export function validateActionParams(action, args = {}, frame = null) {
   }
   const out = {}
   if (['click', 'right_click', 'double_click', 'move', 'scroll'].includes(action)) {
-    out.x = coordinate(params.x, 'x', width)
-    out.y = coordinate(params.y, 'y', height)
+    out.x = coordinate(params.x, 'x', width, params.coord_space)
+    out.y = coordinate(params.y, 'y', height, params.coord_space)
   } else if (action === 'drag') {
-    out.x1 = coordinate(params.x1, 'x1', width)
-    out.y1 = coordinate(params.y1, 'y1', height)
-    out.x2 = coordinate(params.x2, 'x2', width)
-    out.y2 = coordinate(params.y2, 'y2', height)
+    out.x1 = coordinate(params.x1, 'x1', width, params.coord_space)
+    out.y1 = coordinate(params.y1, 'y1', height, params.coord_space)
+    out.x2 = coordinate(params.x2, 'x2', width, params.coord_space)
+    out.y2 = coordinate(params.y2, 'y2', height, params.coord_space)
   }
   let canonical = action
   if (action === 'right_click' || action === 'double_click') {

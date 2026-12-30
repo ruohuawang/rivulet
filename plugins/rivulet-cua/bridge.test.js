@@ -77,7 +77,8 @@ async function setup(options = {}) {
   const {
     workerHandler = () => shot(nextSeq++),
     saveImage = async () => ({ attachmentId: 'image' }),
-    version = '1.1.1', extraDeps = {}, helloProtocol = 1, respondToPing = true,
+    version = '1.2.0', extraDeps = {}, helloProtocol = 1, respondToPing = true,
+    capabilities = ['action', 'background_windows'],
   } = options
   let nextSeq = 1
   const old = process.env.RIVULET_EXE
@@ -115,7 +116,7 @@ async function setup(options = {}) {
         }).catch(error => emit(c, { request_id: frame.request_id, type: 'error', error: String(error.message || error) }))
       }, frame => hellos.push(frame), respondToPing)
       workerChildren.push(child)
-      queueMicrotask(() => emit(child, { type: 'hello', protocol: helloProtocol, version: '1.1.1', capabilities: ['action'] }))
+      queueMicrotask(() => emit(child, { type: 'hello', protocol: helloProtocol, version: '1.2.0', capabilities }))
       return child
     }
     throw new Error('Unexpected spawn: ' + args.join(' '))
@@ -411,7 +412,7 @@ test('two sessions contending for the desktop lease receive LEASE_HELD', async (
     const child = makeChild(frame => {
       if (frame.method === 'lease') {
         const op = frame.params?.op
-        const owner = frame.params?.owner
+        const owner = frame.params?._session_id
         if (op === 'acquire') {
           if (holder && holder !== owner) {
             emit(child, { type: 'response', request_id: frame.request_id, status: 'NOT_EXECUTED',
@@ -428,7 +429,7 @@ test('two sessions contending for the desktop lease receive LEASE_HELD', async (
         emit(child, { type: 'response', request_id: frame.request_id, ...shot(holder === 'owner-a' ? 1 : 2) })
       }
     }, () => {})
-    queueMicrotask(() => emit(child, { type: 'hello', protocol: 1, schema: '1.1.1' }))
+    queueMicrotask(() => emit(child, { type: 'hello', protocol: 1, version: '1.2.0', capabilities: ['background_windows'] }))
     return child
   }
   const spawn = (_exe, args) => {
@@ -530,5 +531,64 @@ test('observe, wait_for_change, verify, prompt text and management tools', async
       const sentFrame = env.calls.find(f => f.method === type)
       assert.ok(sentFrame && sentFrame.params.action_id)
     }
+  } finally { await env.close() }
+})
+
+test('rejects an older worker before sending any requests', async () => {
+  const env = await setup({ capabilities: ['action'] })
+  try {
+    await assert.rejects(env.tool.execute({ action: 'observe' }, env.execution()), /background worker is required/)
+    assert.equal(env.calls.length, 0)
+  } finally { await env.close() }
+})
+
+test('background workflow binds host sessions and forwards semantic batch and verification', async () => {
+  const env = await setup({ workerHandler: frame => {
+    if (frame.method === 'window') return { code: 'OK', selected: true, window: { hwnd: 42 } }
+    return { status: 'VERIFIED', code: 'OK', observation: {
+      token: makeToken(1), frame: FRAME, window: { hwnd: 42 }, ui_elements: [{ id: 'button', name: 'Save' }],
+    } }
+  } })
+  try {
+    const execution = env.execution()
+    await env.tools.rivulet_cua_window.execute({ action: 'select', hwnd: 42, _session_id: 'forged' }, execution)
+    const observed = await env.tool.execute({ action: 'observe', _session_id: 'forged' }, execution)
+    const steps = [{ action: 'invoke', semantic_target: { name: 'Save' }, expectation: { window_title: 'Saved' } }]
+    await env.tool.execute({ action: 'batch', observation_token: observed.frame_id, steps }, execution)
+    await env.tool.execute({ action: 'verify', previous_action_id: 'previous', expectation: { window_title: 'Saved' } }, execution)
+    assert.ok(env.calls.every(frame => frame.params._session_id === 'session-one'))
+    assert.deepEqual(env.calls.find(frame => frame.params.action === 'batch').params.steps, steps)
+    assert.equal(env.calls.find(frame => frame.params.action === 'verify').params.previous_action_id, 'previous')
+    await assert.rejects(env.tool.execute({ action: 'click', x: 1, y: 1, observation_token: observed.frame_id }, env.execution(env.other)), /screenshot/)
+  } finally { await env.close() }
+})
+
+test('Teach image batches attach images without exposing base64 in text', async () => {
+  const env = await setup({ workerHandler: () => ({ code: 'OK', batch: [
+    { type: 'image', image: 'QUJD', source_ts: 1 }, { type: 'image', image: 'REVG', source_ts: 2 },
+  ] }) })
+  try {
+    const tool = env.tools.rivulet_teach
+    const result = await tool.execute({ action: 'ordered_image_batch', offset: 0, limit: 2 }, env.execution())
+    const parts = tool.output.render({}, result)
+    assert.equal(parts.length, 3)
+    assert.equal(parts[1].type, 'image')
+    assert.doesNotMatch(parts[0].text, /QUJD|REVG/)
+    assert.equal(JSON.parse(parts[0].text).batch[1].attachment_index, 1)
+    assert.ok(!('image' in result.batch[0]))
+  } finally { await env.close() }
+})
+
+test('normalized coordinates are converted once before reaching the worker', async () => {
+  const env = await setup({ workerHandler: () => shot(1) })
+  try {
+    const execution = env.execution()
+    const observation = await env.tool.execute({ action: 'observe' }, execution)
+    await env.tool.execute({ action: 'click', coord_space: 'norm1000', x: 500, y: 1000,
+      observation_token: observation.frame_id }, execution)
+    const sent = env.calls.find(frame => frame.params.action === 'click').params
+    assert.equal(sent.coord_space, 'frame')
+    assert.equal(sent.x, 49.5)
+    assert.equal(sent.y, 49)
   } finally { await env.close() }
 })

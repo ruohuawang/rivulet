@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -64,6 +65,9 @@ class WorkerContext:
         blocked_combos: Optional[list[str]] = None,
         heartbeat_s: float = DEFAULT_HEARTBEAT_S,
         emit: Optional[Callable[[dict], None]] = None,
+        background: bool = False,
+        background_desktop=None,
+        consent=None,
     ):
         self.clock = clock
         self.sleep = sleep
@@ -71,6 +75,18 @@ class WorkerContext:
         self.session_id = str(session_id or "")
         self.run_id = str(run_id or "")
         self.blocked_combos = blocked_combos
+        self.background = bool(background)
+        self.cancelled = set()
+        self.cancel_lock = threading.Lock()
+        self.current_request_id = ""
+        self.transport_closed = False
+        self.cancel_callback = None
+        self.recording_owner = None
+        self.background_sessions = None
+        if self.background:
+            from rivulet.integrations.dsh_background import BackgroundSessions, request_desktop_consent
+            self.background_sessions = BackgroundSessions(
+                self, desktop=background_desktop, consent=consent or request_desktop_consent)
         self.heartbeat_s = float(heartbeat_s)
         self.capture = capture or (lambda: capture_frame(max_edge=1600, quality=75))
         self._executor = executor
@@ -93,6 +109,11 @@ class WorkerContext:
             self._executor = self.executor_factory()
         return self._executor
 
+    def request_cancelled(self) -> bool:
+        with self.cancel_lock:
+            cancelled = self.transport_closed or self.current_request_id in self.cancelled
+        return cancelled or bool(self.cancel_callback and self.cancel_callback())
+
     def emit_line(self, message: dict) -> None:
         with self._emit_lock:
             self.emit(message)
@@ -105,6 +126,8 @@ class WorkerContext:
         def beat():
             while not self._stop_event.wait(self.heartbeat_s):
                 try:
+                    if self.recording_owner:
+                        self.lease.renew(self.recording_owner, ttl_s=120)
                     self.emit_line({"type": "heartbeat", "ts": self.clock()})
                 except Exception:
                     pass
@@ -121,6 +144,12 @@ class WorkerContext:
 
     def shutdown(self) -> None:
         self.stop_heartbeat()
+        if self.background:
+            try:
+                self.background_sessions.close()
+            finally:
+                self.perception.stop()
+            return
         try:
             self.lease.cleanup_input_state()
         finally:
@@ -396,6 +425,9 @@ class DshWorker:
         self.output_stream = output_stream if output_stream is not None else sys.stdout
         self.context.emit = self.emit
         self._shutdown = False
+        self._recording_session = None
+        self._recordings = {}
+        self._trajectories = {}
 
     def emit(self, message: dict) -> None:
         with self.context._emit_lock:
@@ -428,14 +460,24 @@ class DshWorker:
     def _handle_lease(self, params: dict) -> dict:
         op = str(params.get("op") or params.get("method") or params.get("action") or "status")
         lease = self.context.lease
-        owner = str(params.get("owner") or self.context.owner)
+        owner = (self.context.background_sessions.owner_prefix + ":" + str(params["_session_id"])
+                 if self.context.background else str(params.get("owner") or self.context.owner))
+        ttl = float(params.get("ttl_s", 30.0))
+        if self.context.background:
+            if not 1 <= ttl <= 120:
+                raise CuaError("INVALID_PARAMETERS", "Lease duration must be between 1 and 120 seconds")
+            if op == "resume":
+                session = self.context.background_sessions.session(params["_session_id"])
+                if not self.context.background_sessions.consent(session.window, "control"):
+                    raise CuaError("BLOCKED_POLICY", "Resuming the lease was not approved")
         op_map = {
             "acquire": lambda: lease.acquire(
                 owner, str(params.get("session_id") or self.context.session_id),
                 str(params.get("run_id") or self.context.run_id),
-                ttl_s=float(params.get("ttl_s", 30.0)),
-                wait_s=float(params.get("wait_s", 0.0))),
-            "renew": lambda: lease.renew(owner, ttl_s=float(params.get("ttl_s", 30.0))),
+                ttl_s=ttl,
+                wait_s=0 if self.context.background else float(params.get("wait_s", 0.0)),
+                mode="background" if self.context.background else "foreground"),
+            "renew": lambda: lease.renew(owner, ttl_s=ttl),
             "pause": lambda: lease.pause(owner, str(params.get("reason") or "USER_INPUT")),
             "resume": lambda: lease.resume(owner),
             "release": lambda: lease.release(owner),
@@ -444,7 +486,7 @@ class DshWorker:
         if op not in op_map:
             raise CuaError("INVALID_PARAMETERS", f"unsupported lease operation: {op}")
         outcome = op_map[op]()
-        if op == "acquire" and outcome.get("acquired"):
+        if op == "acquire" and outcome.get("acquired") and not self.context.background:
             self.context.owner = owner
             self.context.session_id = str(params.get("session_id") or self.context.session_id)
             self.context.run_id = str(params.get("run_id") or self.context.run_id)
@@ -501,17 +543,42 @@ class DshWorker:
         if op == "prompt":
             return {"prompt": teach.DEMO_UNDERSTANDING_PROMPT, "code": "OK"}
         if op == "start":
+            native_window = None
+            if self.context.background:
+                if self._recording_session:
+                    raise CuaError("RECORDING_ACTIVE", "A recording is already active")
+                window = self.context.background_sessions.allow_recording(
+                    params["_session_id"], params.get("window_hwnd"))
+                native_window = window["hwnd"]
+                owner = self.context.background_sessions.owner_prefix + ":" + params["_session_id"]
+                lease = self.context.lease.acquire(owner, params["_session_id"], params["_session_id"],
+                                                   ttl_s=120, mode="background")
+                if not lease.get("acquired") or lease.get("lease", {}).get("paused"):
+                    raise CuaError("LEASE_HELD", "Desktop lease is unavailable")
+                self.context.recording_owner = owner
             capture = getattr(self.context, "capture", None)
 
             def capture_keyframe(**_kwargs):
                 return capture() if capture is not None else None
 
-            return {"recording": teach.start_recording(
-                str(params.get("session_id") or self.context.session_id or "dsh"),
-                str(params.get("goal") or ""),
-                sensitive_redaction=bool(params.get("sensitive_redaction", True)),
-                capture=capture_keyframe, base_dir=base_dir,
-                provider=self.context.perception.provider), "code": "OK"}
+            options = {"native_window": native_window} if native_window is not None else {}
+            try:
+                recording = teach.start_recording(
+                    str(params.get("session_id") or self.context.session_id or "dsh"),
+                    str(params.get("goal") or ""),
+                    sensitive_redaction=True if self.context.background else bool(params.get("sensitive_redaction", True)),
+                    capture=capture_keyframe, base_dir=base_dir,
+                    provider=self.context.perception.provider, **options)
+            except Exception:
+                self._release_recording_lease()
+                raise
+            if self.context.background:
+                self._recording_session = params["_session_id"]
+            return {"recording": self._recording_summary(recording) if self.context.background else recording, "code": "OK"}
+        if self.context.background and op in ("record_input", "record_event"):
+            raise CuaError("BLOCKED_POLICY", "Native recording accepts trusted input events only")
+        if self.context.background and op in ("stop", "cancel") and self._recording_session != params["_session_id"]:
+            raise CuaError("BLOCKED_POLICY", "This conversation does not own the recording")
         if op == "record_input":
             return {"event": teach.record_input(
                 str(params.get("input_action") or params.get("action") or ""),
@@ -520,9 +587,33 @@ class DshWorker:
                    if k not in {"op", "method", "action", "input_action", "params"}}), "code": "OK"}
         if op == "record_event":
             return {"event": teach.record_event(params.get("event") or {}), "code": "OK"}
+        if op == "cancel":
+            teach.cancel_recording()
+            self._recording_session = None
+            self._release_recording_lease()
+            return {"code": "OK"}
+        if op in ("pause", "resume") and self.context.background:
+            if self._recording_session != params["_session_id"]:
+                raise CuaError("BLOCKED_POLICY", "This conversation does not own the recording")
+            teach.pause_recording(op == "pause")
+            return {"code": "OK"}
         if op == "stop":
-            return {"recording": teach.stop_recording(), "code": "OK"}
+            try:
+                recording = teach.stop_recording()
+            finally:
+                self._recording_session = None
+                self._release_recording_lease()
+            if self.context.background:
+                self._recordings[params["_session_id"]] = recording
+                recording = self._recording_summary(recording)
+            return {"recording": recording, "code": "OK"}
         if op == "import_video":
+            if self.context.background:
+                path = Path(str(params.get("video_path") or "")).resolve()
+                if not path.is_file() or not self.context.background_sessions.consent(
+                    {"title": str(path)}, "video"
+                ):
+                    raise CuaError("BLOCKED_POLICY", "Video import was not approved")
             result = teach.import_video(
                 str(params.get("video_path") or ""),
                 ffmpeg=params.get("ffmpeg"), output_dir=params.get("output_dir"),
@@ -530,17 +621,54 @@ class DshWorker:
                 inferred_events=params.get("inferred_events"),
                 scene_threshold=float(params.get("scene_threshold", 0.15)),
                 fallback_fps=float(params.get("fallback_fps", 1.0)))
+            if self.context.background:
+                self._recordings[params["_session_id"]] = result
+                result = {"source": "video", "frames": len(result.get("frames") or [])}
             return {"import": result, "code": "OK"}
         if op == "trajectory":
-            source = params.get("data") or {}
-            if params.get("source") == "video" or "observed_events" in source:
-                return {"trajectory": teach.build_video_trajectory(source), "code": "OK"}
-            return {"trajectory": teach.build_trajectory(source), "code": "OK"}
+            source = (self._recordings.get(params.get("_session_id"), {}) if self.context.background
+                      else params.get("data") or self._recordings.get(params.get("_session_id"), {}))
+            if self.context.background and not source:
+                raise CuaError("INVALID_PARAMETERS", "Record or import a demonstration first")
+            if params.get("source") == "video" or source.get("source") == "video" or "observed_events" in source:
+                trajectory = teach.build_video_trajectory(source)
+            else:
+                trajectory = teach.build_trajectory(source)
+            if self.context.background:
+                self._trajectories[params["_session_id"]] = trajectory
+                trajectory = self._trajectory_summary(trajectory)
+            return {"trajectory": trajectory, "code": "OK"}
         if op == "ordered_image_batch":
-            return {"batch": teach.ordered_image_batch(params.get("trajectory") or {}), "code": "OK"}
+            if self.context.background:
+                trajectory = self._trajectories.get(params.get("_session_id"), {})
+                if not trajectory:
+                    raise CuaError("INVALID_PARAMETERS", "Build a trajectory first")
+                offset, limit = params.get("offset", 0), params.get("limit", 3)
+                if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 3:
+                    raise CuaError("INVALID_PARAMETERS", "Use a nonnegative offset and a limit from 1 to 3")
+                frames = sorted(trajectory.get("frames") or trajectory.get("ordered_frames") or [],
+                                key=lambda f: float(f.get("source_ts", f.get("ts", 0))))
+                batch = teach.ordered_image_batch({"frames": frames[offset:offset + limit]})
+                for frame in batch:
+                    url = frame.pop("image_url")["url"]
+                    if len(url) > 4 * 1024 * 1024 or not url.startswith("data:image/jpeg;base64,"):
+                        raise CuaError("INVALID_PARAMETERS", "A demonstration image exceeds the attachment limit")
+                    frame["image"] = url.split(",", 1)[1]
+                return {"batch": batch, "total": len(frames), "offset": offset, "code": "OK"}
+            trajectory = params.get("trajectory") or self._trajectories.get(params.get("_session_id"), {})
+            batch = teach.ordered_image_batch(trajectory)
+            return {"batch": batch, "code": "OK"}
         if op == "extract_skill":
-            trajectory = params.get("trajectory")
-            if isinstance(trajectory, dict) and trajectory.get("source") == "video":
+            trajectory = (self._trajectories.get(params.get("_session_id")) if self.context.background
+                          else params.get("trajectory") or self._trajectories.get(params.get("_session_id")))
+            if self.context.background:
+                if not trajectory:
+                    raise CuaError("INVALID_PARAMETERS", "Build a trajectory first")
+                annotations = params.get("annotations") or []
+                if not isinstance(annotations, list) or len(annotations) > 100:
+                    raise CuaError("INVALID_PARAMETERS", "At most 100 annotations are allowed")
+                trajectory = {**trajectory, "annotations": annotations}
+            if isinstance(trajectory, dict) and trajectory.get("source") == "video" and "state_transitions" not in trajectory:
                 trajectory = teach.build_video_trajectory(trajectory)
             return {"skill": teach.extract_skill(
                 trajectory or {}, skill_id=str(params.get("skill_id") or ""),
@@ -548,11 +676,33 @@ class DshWorker:
                 parameters=params.get("parameters"),
                 version=int(params.get("version") or 1)), "code": "OK"}
         if op == "status":
-            return {"active": bool(getattr(teach._recorder(), "_active", None)), "code": "OK"}
+            active = bool(getattr(teach._recorder(), "_active", None))
+            if self.context.background:
+                active = active and self._recording_session == params["_session_id"]
+            return {"active": active, "code": "OK"}
         raise CuaError("INVALID_PARAMETERS", f"unsupported teach operation: {op}")
 
-    def _live_skill_resolver(self):
+    @staticmethod
+    def _recording_summary(recording):
+        return {key: recording.get(key) for key in ("session_id", "source", "path", "duration_s", "native_hooks", "native_error")} | {
+            "event_count": len(recording.get("events") or [])}
+
+    @staticmethod
+    def _trajectory_summary(trajectory):
+        return {key: trajectory.get(key) for key in ("source", "goal", "schema_version", "ambiguous_steps")} | {
+            "observed_event_count": len(trajectory.get("observed_events") or []),
+            "inferred_event_count": len(trajectory.get("inferred_events") or []),
+            "frame_count": len(trajectory.get("ordered_frames") or trajectory.get("frames") or [])}
+
+    def _release_recording_lease(self):
+        owner, self.context.recording_owner = self.context.recording_owner, None
+        if owner:
+            self.context.lease.release(owner)
+
+    def _live_skill_resolver(self, session_id=None):
         """Resolve step semantic targets against the live UIA/window context."""
+        if self.context.background:
+            return self.context.background_sessions.skill_resolver(session_id)
         perception = self.context.perception
 
         def resolve(target: dict, coordinate_hint=None, **_kwargs):
@@ -605,7 +755,27 @@ class DshWorker:
 
         return resolve
 
-    def _live_skill_executor(self):
+    def _live_skill_executor(self, session_id=None):
+        if self.context.background:
+            def execute(action, params, **_kwargs):
+                step = _kwargs.get("step") or {}
+                request = dict(params or {})
+                request.update(action=action, action_id=uuid.uuid4().hex)
+                expectation = dict(step.get("expectation") or {})
+                if not expectation:
+                    return {"ok": False, "status": "NOT_EXECUTED", "error": "A verified postcondition is required"}
+                for name, value in (request.get("parameters") or {}).items():
+                    if isinstance(expectation.get("value_matches"), str):
+                        expectation["value_matches"] = expectation["value_matches"].replace("{{" + name + "}}", str(value))
+                if isinstance(expectation.get("value_matches"), str) and "{{" in expectation["value_matches"]:
+                    expectation["value_matches"] = request.get("text", expectation["value_matches"])
+                request["expectation"] = expectation
+                out = self.context.background_sessions.execute(session_id, request)
+                return {"ok": out.get("status") == "VERIFIED",
+                        "postcondition_ok": out.get("status") == "VERIFIED",
+                        "status": out.get("status"), "code": out.get("code"),
+                        "error": out.get("error"), "action_id": out.get("action_id")}
+            return execute
         def execute(action: str, params: dict, **_kwargs):
             request = dict(params or {})
             request["action"] = action
@@ -642,6 +812,8 @@ class DshWorker:
             from rivulet.integrations.cua_schema import validate_skill
             return {"problems": validate_skill(params.get("skill") or {}), "code": "OK"}
         if op == "save":
+            if self.context.background and (params.get("skill") or {}).get("status", "draft") != "draft":
+                raise CuaError("BLOCKED_POLICY", "Only draft skills may be saved")
             return {"skill": teach.save_skill(params.get("skill") or {}, base_dir=base_dir), "code": "OK"}
         if op == "load":
             return {"skill": teach.load_skill(skill_id, int(version) if version else None,
@@ -649,17 +821,27 @@ class DshWorker:
         if op == "list":
             return {"skills": teach.list_skills(base_dir=base_dir), "code": "OK"}
         if op == "set_status":
+            if self.context.background and params.get("status") != "disabled":
+                raise CuaError("BLOCKED_POLICY", "Validation requires a successful trial")
             return {"skill": teach.set_status(skill_id, int(version or 0),
                                               str(params.get("status") or ""),
                                               base_dir=base_dir), "code": "OK"}
         if op == "next_version":
             return {"version": teach.next_version(skill_id, base_dir=base_dir), "code": "OK"}
         if op == "trial_run":
+            if self.context.background:
+                session = self.context.background_sessions.session(params["_session_id"])
+                if not self.context.background_sessions.consent(session.window, "trial"):
+                    raise CuaError("BLOCKED_POLICY", "Skill trial was not approved")
             return {"trial": teach.trial_run(
-                skill_id, int(version or 0), executor=self._live_skill_executor(),
-                resolver=self._live_skill_resolver(), base_dir=base_dir,
-                parameters=params.get("parameters")), "code": "OK"}
+                skill_id, int(version or 0), executor=self._live_skill_executor(params.get("_session_id")),
+                resolver=self._live_skill_resolver(params.get("_session_id")), base_dir=base_dir,
+                parameters=params.get("parameters"), strict=self.context.background), "code": "OK"}
         if op == "register":
+            if self.context.background and not self.context.background_sessions.consent(
+                {"title": f"{skill_id} v{version}"}, "register"
+            ):
+                raise CuaError("BLOCKED_POLICY", "Skill registration was not approved")
             return {"registration": teach.register_validated_skill(
                 skill_id, int(version or 0), base_dir=base_dir,
                 skills_root=params.get("skills_root")), "code": "OK"}
@@ -673,25 +855,75 @@ class DshWorker:
             return self._response(request, start=start, code="INVALID_PARAMETERS",
                                   error="params must be an object")
         try:
+            if self.context.background:
+                params = dict(params)
+                session_id = params.get("_session_id")
+                if not isinstance(session_id, str) or not session_id or len(session_id) > 128:
+                    return self._response(request, start=start, code="BLOCKED_POLICY",
+                                          error="A host conversation is required")
+                # The bridge supplies this value after all model parameters.
+                # Filesystem destinations and permission settings are host-owned.
+                for key in ("base_dir", "skills_root", "output_dir", "ffmpeg", "owner"):
+                    if key in params:
+                        return self._response(request, start=start, code="BLOCKED_POLICY",
+                                              error=f"Host-owned parameter: {key}")
+                params.pop("run_id", None)
+                params.pop("session_id", None)
+                params["session_id"] = session_id
+                if self.context.request_cancelled():
+                    return self._response(request, start=start, code="CANCELLED", error="Cancelled")
             if method == "ping":
                 return self._response(request, start=start, pong=True)
             if method == "shutdown":
                 return self._response(request, start=start, details={"shutdown": True})
+            if method == "window" and self.context.background:
+                op = params.get("op") or params.get("action")
+                windows = self.context.background_sessions
+                if op == "list":
+                    return self._response(request, start=start, windows=windows.provider().list_windows(), code="OK")
+                if op == "select":
+                    if self._recording_session:
+                        raise CuaError("RECORDING_ACTIVE", "Stop recording before selecting another window")
+                    return self._response(request, start=start, **windows.select(session_id, params.get("hwnd")))
+                if op == "status":
+                    session = windows.sessions.get(session_id)
+                    return self._response(request, start=start, window=session.window if session else None)
+                raise CuaError("INVALID_PARAMETERS", "Unsupported window operation")
             if method == "lease":
+                if self.context.background and self._recording_session and params.get("op") != "status" and params.get("action") != "status":
+                    raise CuaError("RECORDING_ACTIVE", "Stop recording before changing the lease")
                 return self._response(request, start=start, **self._handle_lease(params))
             if method == "state":
+                if self.context.background:
+                    op = params.get("op") or params.get("action") or "get"
+                    if any(key in params for key in ("pending_actions", "verified_steps", "recovery_point")):
+                        raise CuaError("BLOCKED_POLICY", "Action journal is owned by the worker")
+                    params["run_id"] = session_id
+                    if op == "list":
+                        state = self.context.state.load(session_id)
+                        return self._response(request, start=start, state=[state] if state else [], code="OK")
                 return self._response(request, start=start, **self._handle_state(params))
             if method == "ring":
+                if self.context.background:
+                    raise CuaError("BLOCKED_POLICY", "Desktop-wide capture is unavailable in background mode")
                 return self._response(request, start=start, **self._handle_ring(params))
             if method == "teach":
                 return self._response(request, start=start, **self._handle_teach(params))
             if method == "skill":
+                if self.context.background and self._recording_session and params.get("op") == "trial_run":
+                    raise CuaError("RECORDING_ACTIVE", "Stop recording before running a skill")
                 return self._response(request, start=start, **self._handle_skill(params))
             if method == "action" or method in ALL_ACTIONS:
                 action_params = dict(params)
                 if method in ALL_ACTIONS and "action" not in action_params:
                     action_params["action"] = method
-                out = execute_action(action_params, self.context)
+                if self.context.background and self._recording_session and action_params.get("action") in (
+                    "click", "right_click", "double_click", "move", "drag", "scroll", "type", "key",
+                    "invoke", "set_value", "batch",
+                ):
+                    raise CuaError("RECORDING_ACTIVE", "Stop recording before sending input")
+                out = (self.context.background_sessions.execute(session_id, action_params)
+                       if self.context.background else execute_action(action_params, self.context))
                 return self._response(request, start=start, **out)
             return self._response(request, start=start, code="UNSUPPORTED_ACTION",
                                   error=f"unsupported method: {method}")
@@ -705,10 +937,13 @@ class DshWorker:
     def run(self) -> int:
         self.output_stream.write(json.dumps(
             {"type": "hello", "protocol": PROTOCOL_VERSION,
-             "version": SCHEMA_VERSION, "capabilities": list(CAPABILITIES)},
+             "version": SCHEMA_VERSION, "capabilities": [
+                 *CAPABILITIES, *(["background_windows"] if self.context.background else [])]},
             ensure_ascii=False) + "\n")
         self.output_stream.flush()
         self.context.start_heartbeat()
+        if self.context.background:
+            return self._run_background()
         try:
             for raw in self.input_stream:
                 line = raw.strip()
@@ -739,6 +974,78 @@ class DshWorker:
             self.context.shutdown()
         return 0
 
+    def _run_background(self) -> int:
+        """Read cancellation frames while the native action is running."""
+        requests = queue.Queue()
+
+        def read_requests():
+            try:
+                for raw in self.input_stream:
+                    try:
+                        message = json.loads(raw)
+                    except (ValueError, TypeError):
+                        requests.put(None)
+                        continue
+                    if isinstance(message, dict) and message.get("type") == "cancel":
+                        with self.context.cancel_lock:
+                            self.context.cancelled.add(str(message.get("request_id") or ""))
+                    else:
+                        requests.put(message)
+            finally:
+                with self.context.cancel_lock:
+                    self.context.transport_closed = True
+                requests.put(None)
+
+        threading.Thread(target=read_requests, name="rivulet-dsh-input", daemon=True).start()
+        try:
+            while True:
+                message = requests.get()
+                if message is None:
+                    break
+                if not isinstance(message, dict):
+                    self.emit(self._response(None, code="WORKER_ERROR", error="request must be an object"))
+                    continue
+                if message.get("type") == "hello":
+                    self.emit(self.handle_message(message))
+                    continue
+                if message.get("type") != "request":
+                    self.emit(self._response(message, code="WORKER_ERROR", error="unknown message type"))
+                    continue
+                request_id = str(message.get("request_id") or "")
+                self.context.current_request_id = request_id
+                self.emit(self.handle_request(message))
+                with self.context.cancel_lock:
+                    self.context.cancelled.discard(request_id)
+                if message.get("method") == "shutdown":
+                    break
+        finally:
+            if self._recording_session:
+                from rivulet.integrations import dsh_teach as teach
+                teach.cancel_recording()
+            self.context.shutdown()
+        return 0
+
+
+def run_skill_trial(skill_id, version, parameters, window_hwnd, *, cancel=None):
+    """Run a trial after the local Teach UI has obtained window and trial consent.
+
+    The caller must obtain explicit user confirmation for the selected window,
+    skill and parameters before invoking this function.
+    """
+    context = WorkerContext(background=True, owner="teach-" + uuid.uuid4().hex,
+                            consent=lambda _window, _purpose: True)
+    if cancel is not None:
+        context.cancel_callback = cancel.is_set if hasattr(cancel, "is_set") else cancel
+    session_id = "teach-" + uuid.uuid4().hex
+    worker = DshWorker(context)
+    try:
+        context.background_sessions.select(session_id, window_hwnd)
+        return worker._handle_skill({"op": "trial_run", "_session_id": session_id,
+                                     "skill_id": skill_id, "version": version,
+                                     "parameters": parameters or {}})["trial"]
+    finally:
+        context.shutdown()
+
 
 def main() -> int:
     if hasattr(sys.stdin, "reconfigure"):
@@ -746,6 +1053,7 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     context = WorkerContext(
+        background=True,
         owner=os.environ.get("RIVULET_DSH_OWNER") or f"dsh-worker-{os.getpid()}",
         session_id=os.environ.get("RIVULET_DSH_SESSION_ID", ""),
         run_id=os.environ.get("RIVULET_DSH_RUN_ID", ""),

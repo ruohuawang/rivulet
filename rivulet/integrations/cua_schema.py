@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 PROTOCOL_VERSION = 1
-SCHEMA_VERSION = "1.1.1"
+SCHEMA_VERSION = "1.2.0"
 TOKEN_PREFIX = "obs1."
 
 LEGACY_ACTIONS = frozenset((
@@ -162,8 +162,14 @@ def _finite_number(value: Any, name: str) -> float:
     return number
 
 
-def _coordinate(value: Any, name: str, limit: int) -> float:
+def _coordinate(value: Any, name: str, limit: int, space: str = "frame") -> float:
     number = _finite_number(value, name)
+    if space == "norm1000":
+        if not 0 <= number <= 1000:
+            raise CuaError("INVALID_PARAMETERS", f"{name} must be in 0..1000")
+        return number * max(0, limit - 1) / 1000
+    if space != "frame":
+        raise CuaError("INVALID_PARAMETERS", "coord_space must be frame or norm1000")
     if not 0 <= number < limit:
         raise CuaError("INVALID_PARAMETERS", f"{name} 超出最近截图范围 (0..{limit - 1})")
     return number
@@ -210,11 +216,11 @@ def validate_action_params(action: str, params: dict,
 
     args: dict[str, Any] = {}
     if action in {"click", "right_click", "double_click", "move", "scroll"}:
-        args["x"] = _coordinate(params.get("x"), "x", width)
-        args["y"] = _coordinate(params.get("y"), "y", height)
+        args["x"] = _coordinate(params.get("x"), "x", width, params.get("coord_space", "frame"))
+        args["y"] = _coordinate(params.get("y"), "y", height, params.get("coord_space", "frame"))
     elif action == "drag":
         for key, limit in (("x1", width), ("y1", height), ("x2", width), ("y2", height)):
-            args[key] = _coordinate(params.get(key), key, limit)
+            args[key] = _coordinate(params.get(key), key, limit, params.get("coord_space", "frame"))
     if action in {"right_click", "double_click"}:
         args.update(button="right" if action == "right_click" else "left",
                     clicks=2 if action == "double_click" else 1)

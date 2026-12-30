@@ -139,6 +139,7 @@ class StreamConfig:
     save_frames: bool = True      # 帧是否落盘
     frames_dir: str = ""          # 帧落盘目录（空 = rivulet/screenshots/stream）
     overlay_ring: bool = True     # 动作前显示光标高亮圈（Windows）
+    background_hwnd: int = 0      # 显式选择后台窗口，0 使用原桌面模式
     dry_run: bool = False         # 干跑：不执行真实桌面操作
     mock: bool = False            # 离线演示/自测：MockStreamLLM + DryRunExecutor
     auto_watch: bool = True       # 是否启动后台观察线程
@@ -223,6 +224,15 @@ class StreamRuntime:
                  artifact_reader=None, egress_guard=None,
                  clock: Callable[[], float] = time.monotonic):
         self.cfg = stream_config or StreamConfig.from_config(cfg)
+        self.background = None
+        if self.cfg.background_hwnd and not (self.cfg.dry_run or self.cfg.mock):
+            if executor is not None or screen_source is not None:
+                raise ValueError("后台窗口模式不能混用自定义执行器或截图源")
+            from rivulet.vision.background_stream import BackgroundStream
+            self.background = BackgroundStream(self.cfg.background_hwnd, self.cfg.max_edge,
+                                               self.cfg.jpeg_quality, cancelled=lambda: self._cancel.is_set())
+            executor = self.background
+            screen_source = self.background.capture
         self._owns_egress_guard = False
         if egress_guard is None and effects is not None:
             # 有 EffectRuntime 的运行时自动装配默认外发门禁（显式传 egress_guard=None
@@ -253,6 +263,9 @@ class StreamRuntime:
                 inner, effects, permissions or effects.permissions, self.approval,
                 cancel_check=lambda: self._cancel.is_set(),
             )
+            if self.background is not None:
+                from rivulet.vision.background_stream import WindowDesktopAuthority
+                self.executor.desktop_authority = WindowDesktopAuthority(self.background)
         else:
             self._raw_executor = inner
             self.executor = inner
@@ -1215,7 +1228,10 @@ class StreamRuntime:
                 {"role": "system", "content": build_fast_system(
                     self.cfg.coord_space,
                     blocked_combos=self.cua_preferences().get("blocked_combos")
-                    if hasattr(self, "cua_preferences") else None)},
+                    if hasattr(self, "cua_preferences") else None)
+                    + ("\n当前为后台窗口模式。仅操作所选窗口。点击输入框后使用 type，"
+                       "文本通过可访问控件写入。系统快捷键不可用，滚动需要可访问的滚动控件。"
+                       "动作回执仅表示投递，观察下一帧确认结果。" if self.background else "")},
                 {"role": "user", "content": [
                     {"type": "text", "text": task_prompt(goal, frame.width, frame.height, self.cfg.coord_space,
                                                           workspace=getattr(self, "workspace", WORKSPACE_ROOT))},

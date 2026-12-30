@@ -17,12 +17,12 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from rivulet import __version__ as RIVULET_VERSION
 from rivulet.integrations.cua_schema import (
     ALL_ACTIONS,
     DEFAULT_HEARTBEAT_S,
     INPUT_ACTIONS,
     PROTOCOL_VERSION,
-    SCHEMA_VERSION,
     CuaError,
     validate_action_params,
 )
@@ -454,7 +454,7 @@ class DshWorker:
                                       details={"protocol": message.get("protocol"),
                                                "supported": PROTOCOL_VERSION})
             return self._response(message, code="OK",
-                                  protocol=PROTOCOL_VERSION, version=SCHEMA_VERSION)
+                                  protocol=PROTOCOL_VERSION, version=RIVULET_VERSION)
         return self._response(message, code="WORKER_ERROR", error="unknown message type")
 
     def _handle_lease(self, params: dict) -> dict:
@@ -937,7 +937,7 @@ class DshWorker:
     def run(self) -> int:
         self.output_stream.write(json.dumps(
             {"type": "hello", "protocol": PROTOCOL_VERSION,
-             "version": SCHEMA_VERSION, "capabilities": [
+             "version": RIVULET_VERSION, "capabilities": [
                  *CAPABILITIES, *(["background_windows"] if self.context.background else [])]},
             ensure_ascii=False) + "\n")
         self.output_stream.flush()

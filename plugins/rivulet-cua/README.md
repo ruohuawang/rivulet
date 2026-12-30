@@ -1,10 +1,10 @@
 # Rivulet CUA for DeepSeek Harness
 
-Rivulet 1.2.0 provides a Windows window-scoped computer-use bridge and Teach workflows for DeepSeek Harness (DSH). The DSH conversation plans and verifies actions. Rivulet handles window capture, background dispatch, and local authorization.
+Rivulet 1.5.0 provides a Windows window-scoped computer-use bridge and Teach workflows for DeepSeek Harness (DSH). The DSH conversation plans and verifies actions. Rivulet handles window capture, background dispatch, and local authorization.
 
 ## Install from this checkout
 
-Use a complete Rivulet 1.2.0 Windows application folder or a Python development environment that can run the worker. The plugin requires a Rivulet executable with the `background_windows` capability. A 1.1.1 executable cannot run the background worker.
+Use a complete Rivulet 1.5.0 Windows application folder or a Python development environment that can run the worker. The plugin requires a Rivulet executable with the `background_windows` capability. A 1.1.1 executable cannot run the background worker.
 
 Set the executable path before starting DSH:
 
@@ -14,7 +14,7 @@ dsh plugin --profile web add C:\path\to\rivulet\plugins\rivulet-cua
 dsh web
 ```
 
-Alternatively set an absolute `executable` path in `%LOCALAPPDATA%\Rivulet\dsh-bridge.json`. The environment variable takes precedence. Restart DSH after changing the configuration. The 1.2.0 source can also be packed with `npm pack` from this directory and the resulting local tarball installed with `dsh plugin --profile web add <tarball>`.
+Alternatively set an absolute `executable` path in `%LOCALAPPDATA%\Rivulet\dsh-bridge.json`. The environment variable takes precedence. Restart DSH after changing the configuration. The 1.5.0 source can also be packed with `npm pack` from this directory and the resulting local tarball installed with `dsh plugin --profile web add <tarball>`.
 
 The plugin targets DSH 0.4.0-rc.1 and Node 24.22.3 or newer. The floating input sends text to the selected live DSH conversation. Choose the intended conversation if several are open.
 

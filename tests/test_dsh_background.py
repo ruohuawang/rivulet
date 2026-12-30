@@ -7,6 +7,31 @@ from rivulet.integrations.dsh_worker import DshWorker, WorkerContext
 from rivulet.integrations.dsh_lease import DesktopLease
 from rivulet.stream.screen import ScreenFrame
 from rivulet.integrations.cua_schema import CuaError, validate_action_params
+from rivulet.integrations.dsh_background import BackgroundSessions
+
+
+def test_owned_background_provider_recycles_helper_on_close(monkeypatch):
+    created = []
+
+    class Provider:
+        def __init__(self, **options):
+            self.options = options
+            self.closed = False
+            created.append(self)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr('rivulet.vision.background.BackgroundDesktop', Provider)
+    context = SimpleNamespace(owner='test')
+    sessions = BackgroundSessions(context)
+    provider = sessions.provider()
+    assert provider.options == {'persistent_helper': True}
+    sessions.close()
+    assert provider.closed
+    external = Provider()
+    BackgroundSessions(context, desktop=external).close()
+    assert not external.closed
 
 
 class FakeDesktop:

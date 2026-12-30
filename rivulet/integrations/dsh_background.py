@@ -60,6 +60,7 @@ class BackgroundSessions:
     def __init__(self, context, desktop=None, consent: Callable = request_desktop_consent):
         self.context = context
         self.desktop = desktop
+        self._owns_desktop = desktop is None
         self.consent = consent
         self.sessions: dict[str, WindowSession] = {}
         self.denied: set[tuple[str, int, str]] = set()
@@ -68,7 +69,7 @@ class BackgroundSessions:
     def provider(self):
         if self.desktop is None:
             from rivulet.vision.background import BackgroundDesktop
-            self.desktop = BackgroundDesktop()
+            self.desktop = BackgroundDesktop(persistent_helper=True)
         return self.desktop
 
     def session(self, session_id: str) -> WindowSession:
@@ -449,3 +450,6 @@ class BackgroundSessions:
         for session_id in self.sessions:
             self.context.lease.release(self.owner_prefix + ":" + session_id)
         self.sessions.clear()
+        if self._owns_desktop and self.desktop is not None:
+            self.desktop.close()
+            self.desktop = None

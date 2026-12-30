@@ -1011,6 +1011,10 @@ class LiveExperiment:
                     value = setup.SUMMARY_TEXT
                 params["value"] = value
                 params["expectation"] = {"value_matches": value}
+            elif intent == "invoke_save_btn":
+                # This proves dialog closure only. The task oracle separately
+                # checks the actual output file and its contents.
+                params["expectation"] = {"window_dismissed": True}
             acc.start("dispatch")
             raw = self.h.sessions.execute(session_id, params)
             if raw.get("status") != "VERIFIED":

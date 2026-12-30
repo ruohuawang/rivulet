@@ -1,0 +1,3 @@
+run_id,task_id,app,strategy,repeat,success,timed_out,failure_type,completion_ns,failure_to_stop_ns,model_calls,image_bytes,approval_wait_inclusive_ns,approval_wait_exclusive_ns
+modal_close_check,R05_NOTEPAD_WRITE,notepad,S,0,True,False,,22766280800,16717657900,0,0,22766280800,22766274200
+modal_close_check,R08_CROSS_APP_COPY,cross_app,S,0,True,False,,23494936600,17120520900,0,0,23494936600,23494932100

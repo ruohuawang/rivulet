@@ -2,7 +2,7 @@
 
 原型：wangruohua 开发的通用智能体 gpa（General Purpose Agent）。
 """
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 import marshal as _marshal
 import os as _os
 import sys as _sys

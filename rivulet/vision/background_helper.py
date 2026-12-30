@@ -338,6 +338,11 @@ def process_window(api, request, reuse_mta=False):
         api.require(window)
     except BackgroundError as exc:
         if operation == "action":
+            # An invoked modal button may destroy its own window. Preserve the
+            # completed dispatch so the caller can check an explicit closure
+            # postcondition against the native handle.
+            if result.get("dispatched") and exc.code == "STALE_OBSERVATION" and api.is_window_dismissed(window["hwnd"]):
+                return result
             raise BackgroundError(exc.code, str(exc), dispatched=True) from exc
         raise
     return result

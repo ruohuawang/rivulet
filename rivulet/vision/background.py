@@ -444,10 +444,26 @@ class BackgroundDesktop:
             after = None
             if expectation or return_observation:
                 max_edge = max(256, observation.frame.width, observation.frame.height) if observation.frame else 1600
-                after = self.observe(ref, max_edge=max_edge, mode=observation.mode,
-                                     region=_region_box(observation.crop),
-                                     allow_unmasked=getattr(observation, "_allow_unmasked", False),
-                                     cancelled=cancelled)
+                try:
+                    after = self.observe(ref, max_edge=max_edge, mode=observation.mode,
+                                         region=_region_box(observation.crop),
+                                         allow_unmasked=getattr(observation, "_allow_unmasked", False),
+                                         cancelled=cancelled)
+                except BackgroundError as exc:
+                    # A closing dialog cannot be captured. Only an explicit native
+                    # closure postcondition can be established without a new frame.
+                    if (exc.code == "STALE_OBSERVATION" and sent
+                            and isinstance(expectation, dict) and len(expectation) == 1
+                            and expectation.get("window_dismissed") is True
+                            and not (cancelled and cancelled())
+                            and self.api.is_window_dismissed(ref["hwnd"])):
+                        collect_timings()
+                        receipt = {"status": "VERIFIED", "route": route, "dispatched": True,
+                                   "evidence": {"window_dismissed": True}, "timings_ns": timings}
+                        if return_observation:
+                            receipt["_observation"] = None
+                        return receipt
+                    raise
                 collect_timings()
             if expectation:
                 evidence["expectation"] = self.check_expectation(after, expectation, cancelled=cancelled)

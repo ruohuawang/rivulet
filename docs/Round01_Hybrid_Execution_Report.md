@@ -185,3 +185,24 @@ PYTHONPATH=. C:/Python313/python.exe -m experiments.hybrid_cua.e3_e4_runner \
 PYTHONPATH=. C:/Python313/python.exe -m experiments.hybrid_cua.e3_e4_runner \
   --experiment E4 --out results/e4_blocked_default
 ```
+
+## 8. Rivulet 1.5.1 follow-up
+
+- **implemented / tested** — DSH-owned background providers now use the recyclable
+  persistent helper and close it on shutdown. Injected providers retain their
+  original ownership. The one-shot path remains available for ablation.
+- **tested** — Follow-up targeted acceptance passed 98 Python tests and 16 Node
+  tests. The E3/E4 self-test passed its simulated 48/54-scenario classification.
+- **implemented / tested** — An explicit `{"window_dismissed": true}` action
+  expectation can verify that a dispatched action's native window was destroyed
+  or hidden without being minimized. Cancellation, other expectations, visible
+  windows and uncertain dispatches remain conservative. A dismissed dialog alone
+  does not establish that a file was saved.
+- **measured, pre-follow-up** — `results/modal_close_check/` records a real Windows
+  local-planner smoke run of R05 and R08, both passing the independent file oracle.
+  The run preceded the final dismissal verification and default-helper changes.
+  It observed `UNKNOWN` on the Save As dialog. It provides no model accuracy or
+  post-fix performance measurement. The final change has automated test coverage.
+- **blocked** — Formal model-driven E1/E2 and live E3/E4 remain outstanding for
+  the reasons in sections 4.4 and 4.5. No additional desktop interaction was run
+  for the follow-up after the smoke test.

@@ -28,6 +28,7 @@ results/*
 !results/pilot_s_all2/
 !results/e3_blocked_default/
 !results/e4_blocked_default/
+!results/modal_close_check/
 
 # Local workspace and runtime data
 rivulet-workspace/

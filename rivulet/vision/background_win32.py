@@ -77,6 +77,13 @@ class WindowApi:
             if previous:
                 self.dpi_context(previous)
 
+    def is_window_dismissed(self, hwnd):
+        """A dismissed dialog is destroyed or hidden, and is never minimized."""
+        hwnd = int(hwnd)
+        if not self.user.IsWindow(hwnd):
+            return True
+        return not self.user.IsIconic(hwnd) and not self.user.IsWindowVisible(hwnd)
+
     def identity(self, hwnd):
         hwnd = int(hwnd)
         if not self.user.IsWindow(hwnd):

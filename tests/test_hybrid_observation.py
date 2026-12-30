@@ -110,6 +110,56 @@ def decode(obs):
     return Image.open(io.BytesIO(obs.frame.jpeg)).convert("RGB")
 
 
+@pytest.mark.parametrize("expectation,alive,expected", [
+    ({"window_dismissed": True}, False, "VERIFIED"),
+    ({"window_dismissed": True}, True, "UNKNOWN"),
+    ({"window_dismissed": True, "window_title": "Saved"}, False, "UNKNOWN"),
+    (None, False, "UNKNOWN"),
+])
+def test_closing_dialog_requires_explicit_native_postcondition(monkeypatch, expectation, alive, expected):
+    desktop, api, _ = make_desktop(monkeypatch)
+    obs = desktop.observe(WINDOW, mode="semantic")
+    observe = desktop.observe
+    calls = 0
+
+    def observe_until_closed(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise BackgroundError("STALE_OBSERVATION", "Window closed or inaccessible")
+        return observe(*args, **kwargs)
+
+    monkeypatch.setattr(desktop, "observe", observe_until_closed)
+    monkeypatch.setattr(api, "is_window_dismissed", lambda hwnd: not alive, raising=False)
+    receipt = desktop.dispatch(WINDOW, "invoke", {"element_id": "1"}, obs,
+                               expectation=expectation, return_observation=True)
+    assert receipt["status"] == expected
+    assert receipt["dispatched"] is True
+    if expected == "VERIFIED":
+        assert receipt["evidence"] == {"window_dismissed": True}
+        assert receipt["_observation"] is None
+
+
+def test_helper_preserves_dispatch_when_invoked_window_closes(monkeypatch):
+    api = FakeWindowApi()
+    calls = 0
+
+    def require(ref):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise BackgroundError("STALE_OBSERVATION", "Window gone")
+        return WINDOW
+
+    monkeypatch.setattr(api, "require", require)
+    monkeypatch.setattr(api, "is_window_dismissed", lambda hwnd: True, raising=False)
+    monkeypatch.setattr(background_helper, "automation_call",
+                        lambda *args, **kwargs: ({"dispatched": True, "verified": False}, True))
+    result = background_helper.process_window(api, {"operation": "action", "window": WINDOW})
+    assert result["dispatched"] is True
+    assert result["verified"] is False
+
+
 def test_semantic_mode_never_captures_or_encodes(monkeypatch):
     desktop, api, requests = make_desktop(monkeypatch)
     obs = desktop.observe(WINDOW, mode="semantic")

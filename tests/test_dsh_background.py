@@ -136,6 +136,24 @@ def test_invalid_batch_never_dispatches(worker):
     assert result['code'] == 'INVALID_PARAMETERS' and not worker[1].calls
 
 
+def test_resolve_by_oracle_clears_unknown_pending_without_replay(worker):
+    token = select(worker)
+    worker[1].next_status = 'UNKNOWN'
+    first = request(worker, 'action', action='invoke', action_id='oracle-1',
+                    observation_token=token, element_id='save')
+    assert first['status'] == 'UNKNOWN'
+    sessions = worker[0].context.background_sessions
+    assert sessions.resolve_by_oracle('a', 'oracle-1', source='independent_oracle') is True
+    assert sessions.resolve_by_oracle('a', 'oracle-1') is False
+    worker[1].next_status = 'VERIFIED'
+    checked = request(worker, 'action', action='verify',
+                      expectation={'window_title': 'Sample'})
+    second = request(worker, 'action', action='invoke', action_id='oracle-2',
+                     observation_token=checked['observation']['token'], element_id='save')
+    assert second['status'] == 'VERIFIED'
+    assert [c[0] for c in worker[1].calls] == ['invoke', 'invoke']
+
+
 def test_normalized_window_coordinates():
     frame = {'width': 101, 'height': 51, 'phys_width': 202, 'phys_height': 102}
     result = validate_action_params('click', {'x': 500, 'y': 1000, 'coord_space': 'norm1000'}, frame)

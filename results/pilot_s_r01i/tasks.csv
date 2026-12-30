@@ -1,0 +1,2 @@
+run_id,task_id,app,strategy,repeat,success,timed_out,failure_type,completion_ns,failure_to_stop_ns,model_calls,image_bytes,approval_wait_inclusive_ns,approval_wait_exclusive_ns
+pilot_s_r01i,R01_BROWSER_FORM,browser,S,0,True,False,,4322391400,432427600,2,0,4322391400,4322387700

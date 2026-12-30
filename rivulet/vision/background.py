@@ -15,30 +15,97 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from PIL import Image, ImageChops, ImageStat
 
 from rivulet.stream.screen import ScreenFrame
+from rivulet.vision.background_helper import validate_region
+from rivulet.vision.background_pool import PersistentHelperPool
 from rivulet.vision.background_win32 import BackgroundError, WindowApi
 
-__all__ = ["BackgroundDesktop", "BackgroundError", "WindowObservation"]
+__all__ = ["BackgroundDesktop", "BackgroundError", "WindowObservation",
+           "map_region_point", "map_frame_to_window_point"]
 
 
 @dataclass
 class WindowObservation:
-    frame: ScreenFrame
+    frame: ScreenFrame | None
     window: dict
     elements: list[dict] = field(default_factory=list)
     ts: float = field(default_factory=time.time)
     uia_available: bool = False
     uia_complete: bool = False
+    mode: str = "full"
+    crop: dict | None = None
+    image_bytes: int = 0
+    timings_ns: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.image_bytes == 0 and self.frame is not None:
+            self.image_bytes = len(self.frame.jpeg)
+
+
+def _validate_frame_coords(x, y, frame):
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+           for v in (x, y)):
+        raise BackgroundError("INVALID_PARAMETERS", "Coordinates must be finite numbers")
+    if not (0 <= x < frame.width and 0 <= y < frame.height):
+        raise BackgroundError("INVALID_PARAMETERS", "Coordinates are outside the window image")
+
+
+def _region_box(crop):
+    if crop is None:
+        return None
+    return {k: crop[k] for k in ("left", "top", "width", "height")}
+
+
+def map_region_point(observation, x, y):
+    """Map a physical window-pixel point into observation.frame coordinates.
+
+    Returns floats (sub-frame precision) so the inverse round-trips within one
+    physical pixel even when the crop is downscaled.
+    """
+    frame = observation.frame
+    crop = observation.crop
+    if frame is None:
+        raise BackgroundError("INVALID_PARAMETERS", "Observation has no image frame")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+           for v in (x, y)):
+        raise BackgroundError("INVALID_PARAMETERS", "Coordinates must be finite numbers")
+    if crop is not None:
+        left, top, width, height = crop["left"], crop["top"], crop["width"], crop["height"]
+        if not (left <= x < left + width and top <= y < top + height):
+            raise BackgroundError("INVALID_PARAMETERS", "Point is outside the observed region")
+        return ((x - left) * frame.width / width, (y - top) * frame.height / height)
+    if not (0 <= x < frame.phys_width and 0 <= y < frame.phys_height):
+        raise BackgroundError("INVALID_PARAMETERS", "Point is outside the window image")
+    return (x * frame.width / frame.phys_width, y * frame.height / frame.phys_height)
+
+
+def map_frame_to_window_point(observation, x, y):
+    """Map an observation.frame coordinate into physical window pixels."""
+    frame = observation.frame
+    if frame is None:
+        raise BackgroundError("INVALID_PARAMETERS", "Observation has no image frame")
+    return BackgroundDesktop._point(frame, x, y, crop=observation.crop)
 
 
 class BackgroundDesktop:
-    def __init__(self, *, api=None, helper_timeout=20):
+    map_region_point = staticmethod(map_region_point)
+    map_frame_to_window_point = staticmethod(map_frame_to_window_point)
+
+    def __init__(self, *, api=None, helper_timeout=20, persistent_helper=False):
         self.api = api if api is not None else WindowApi()
         self.helper_timeout = helper_timeout
+        self.persistent_helper = bool(persistent_helper)
+        self.pool = PersistentHelperPool(helper_timeout=helper_timeout) if self.persistent_helper else None
+        self._last_timings_ns = {}
+
+    def close(self):
+        if self.pool is not None:
+            self.pool.close()
 
     def list_windows(self):
         return self.api.list_windows()
@@ -54,14 +121,29 @@ class BackgroundDesktop:
             return [sys.executable, "--dsh-window-helper"]
         return [sys.executable, "-m", "rivulet.vision.background_helper"]
 
+    @staticmethod
+    def _helper_env():
+        """Ensure the helper imports the same source tree as the parent process."""
+        if getattr(sys, "frozen", False):
+            return None
+        root = str(Path(__file__).resolve().parents[2])
+        env = os.environ.copy()
+        existing = env.get("PYTHONPATH", "")
+        parts = [p for p in existing.split(os.pathsep) if p and Path(p) != Path(root)]
+        env["PYTHONPATH"] = os.pathsep.join([root] + parts)
+        return env
+
     def _helper(self, request, cancelled=None):
+        if self.pool is not None:
+            return self.pool.command(request, cancelled)
+        start_ns = time.monotonic_ns()
         if cancelled and cancelled():
             raise BackgroundError("CANCELLED", "Operation cancelled")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             process = subprocess.Popen(self._helper_command(), stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       creationflags=flags)
+                                       creationflags=flags, env=self._helper_env())
         except OSError as exc:
             raise BackgroundError("WORKER_ERROR", str(exc)) from exc
         deadline = time.monotonic() + self.helper_timeout
@@ -119,23 +201,57 @@ class BackgroundDesktop:
         if not isinstance(response.get("result"), dict):
             raise BackgroundError("WORKER_ERROR", "Invalid window helper result",
                                   dispatched=request["operation"] == "action")
-        return response["result"]
+        result = response["result"]
+        timings = {k: int(v) for k, v in (result.get("timings_ns") or {}).items()
+                   if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        timings["helper_spawn_ipc"] = time.monotonic_ns() - start_ns
+        self._last_timings_ns = timings
+        return result
 
-    def observe(self, ref, max_edge=1600, quality=75, include_uia=True, cancelled=None):
+    def observe(self, ref, max_edge=1600, quality=75, include_uia=True, cancelled=None,
+                mode="full", region=None, allow_unmasked=False):
+        if mode not in ("semantic", "region", "full"):
+            raise BackgroundError("INVALID_PARAMETERS", "Invalid observation mode")
         if not 256 <= int(max_edge) <= 4096 or not 20 <= int(quality) <= 95:
             raise BackgroundError("INVALID_PARAMETERS", "Invalid capture settings")
+        if mode == "region":
+            validate_region(region)
         before = self.api.require(ref)
+        self._last_timings_ns = {}
+        helper_start = time.monotonic_ns()
         result = self._helper({"operation": "observe", "window": before, "max_edge": int(max_edge),
-                               "quality": int(quality), "include_uia": bool(include_uia)}, cancelled)
+                               "quality": int(quality), "include_uia": bool(include_uia),
+                               "mode": mode, "region": region,
+                               "allow_unmasked": bool(allow_unmasked)}, cancelled)
+        helper_spawn_ipc_ns = time.monotonic_ns() - helper_start
         after = self.api.require(ref)
         if before["bounds"] != after["bounds"] or before["dpi"] != after["dpi"]:
             raise BackgroundError("STALE_OBSERVATION", "Window moved or changed during capture")
-        frame = ScreenFrame(jpeg=base64.b64decode(result["image"]), width=result["width"],
-                            height=result["height"], phys_width=result["physical_width"],
-                            phys_height=result["physical_height"], label="window")
-        return WindowObservation(frame, after, result.get("elements", []),
-                                 uia_available=bool(result.get("uia_available")),
-                                 uia_complete=bool(result.get("uia_complete")))
+        uia_available = bool(result.get("uia_available"))
+        uia_complete = bool(result.get("uia_complete"))
+        timings_ns = dict(self._last_timings_ns)
+        for key, value in (result.get("timings_ns") or {}).items():
+            timings_ns[key] = int(value)
+        timings_ns["helper_spawn_ipc"] = helper_spawn_ipc_ns
+        self._last_timings_ns = timings_ns
+        if mode != "semantic":
+            if not allow_unmasked and (not include_uia or not uia_available or not uia_complete):
+                raise BackgroundError("SENSITIVE_MASK_INCOMPLETE",
+                                      "Cannot guarantee sensitive element masking before emitting image bytes")
+            if not result.get("image"):
+                raise BackgroundError("WORKER_ERROR", "Window helper returned no image bytes")
+        frame = None if mode == "semantic" else ScreenFrame(
+            jpeg=base64.b64decode(result["image"]), width=result["width"],
+            height=result["height"], phys_width=result["physical_width"],
+            phys_height=result["physical_height"], label="window")
+        crop = result.get("crop") if mode == "region" else None
+        observation = WindowObservation(frame, after, result.get("elements", []),
+                                        uia_available=uia_available, uia_complete=uia_complete,
+                                        mode=mode, crop=crop,
+                                        image_bytes=0 if frame is None else len(frame.jpeg),
+                                        timings_ns=timings_ns)
+        observation._allow_unmasked = bool(allow_unmasked)
+        return observation
 
     @staticmethod
     def _element_id(args):
@@ -145,28 +261,45 @@ class BackgroundDesktop:
         return str(args.get("element_id") or target.get("element_id") or target.get("id") or "")
 
     @staticmethod
-    def _point(frame, x, y):
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
-               for v in (x, y)):
-            raise BackgroundError("INVALID_PARAMETERS", "Coordinates must be finite numbers")
-        if not (0 <= x < frame.width and 0 <= y < frame.height):
-            raise BackgroundError("INVALID_PARAMETERS", "Coordinates are outside the window image")
-        return (min(frame.phys_width - 1, int(x * frame.phys_width / frame.width)),
-                min(frame.phys_height - 1, int(y * frame.phys_height / frame.height)))
+    def _point(frame, x, y, crop=None):
+        """Map frame coordinates to physical window pixels (applying crop offset/scale)."""
+        if frame is None:
+            raise BackgroundError("INVALID_PARAMETERS", "Pixel coordinates require an image observation")
+        _validate_frame_coords(x, y, frame)
+        if crop is not None:
+            ox, oy, pw, ph = crop["left"], crop["top"], crop["width"], crop["height"]
+        else:
+            ox, oy, pw, ph = 0, 0, frame.phys_width, frame.phys_height
+        return (ox + min(pw - 1, int(x * pw / frame.width + 1e-9)),
+                oy + min(ph - 1, int(y * ph / frame.height + 1e-9)))
 
     @staticmethod
-    def _contains(bounds, point):
+    def _observation_point(observation, x, y):
+        return BackgroundDesktop._point(observation.frame, x, y, crop=observation.crop)
+
+    @staticmethod
+    def _contains(bounds, point, crop=None):
+        """bounds are physical window pixels; crop translates crop-local points if given."""
+        if crop is not None:
+            point = (point[0] + crop["left"], point[1] + crop["top"])
         return (bounds.get("left", 0) <= point[0] < bounds.get("right", 0)
                 and bounds.get("top", 0) <= point[1] < bounds.get("bottom", 0))
 
     @staticmethod
     def _image_change(before, after, point=None):
+        if before.frame is None or after.frame is None:
+            return 1.0
         if (before.frame.width, before.frame.height) != (after.frame.width, after.frame.height):
             return 1.0
         with Image.open(io.BytesIO(before.frame.jpeg)) as a, Image.open(io.BytesIO(after.frame.jpeg)) as b:
             if point is not None:
-                x = int(point[0] * a.width / before.frame.phys_width)
-                y = int(point[1] * a.height / before.frame.phys_height)
+                crop = before.crop
+                if crop is not None:
+                    x = int((point[0] - crop["left"]) * a.width / crop["width"])
+                    y = int((point[1] - crop["top"]) * a.height / crop["height"])
+                else:
+                    x = int(point[0] * a.width / before.frame.phys_width)
+                    y = int(point[1] * a.height / before.frame.phys_height)
                 box = (max(0, x - 24), max(0, y - 24), min(a.width, x + 25), min(a.height, y + 25))
                 a, b = a.crop(box), b.crop(box)
             diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB"))
@@ -185,7 +318,10 @@ class BackgroundDesktop:
         for lo, hi in (("left", "right"), ("top", "bottom")):
             if old_bounds[hi] - old_bounds[lo] != new_bounds[hi] - new_bounds[lo]:
                 raise BackgroundError("STALE_OBSERVATION", "Window size changed")
-        fresh = self.observe(ref, max_edge=max(256, observation.frame.width, observation.frame.height),
+        max_edge = max(256, observation.frame.width, observation.frame.height) if observation.frame else 1600
+        fresh = self.observe(ref, max_edge=max_edge, mode=observation.mode,
+                             region=_region_box(observation.crop),
+                             allow_unmasked=getattr(observation, "_allow_unmasked", False),
                              cancelled=cancelled)
         element_id = self._element_id(args)
         if element_id:
@@ -198,12 +334,13 @@ class BackgroundDesktop:
                 return False, "target_blocked", fresh
         elif action in {"click", "right_click", "double_click", "move", "drag"}:
             keys = ("x1", "y1") if action == "drag" else ("x", "y")
-            point = self._point(observation.frame, args.get(keys[0]), args.get(keys[1]))
+            point = self._observation_point(observation, args.get(keys[0]), args.get(keys[1]))
             self.api.require_visual_target(ref["hwnd"], *point)
             if any(self._contains(e.get("bounds", {}), point) and
                    (e.get("sensitive") or e.get("restricted") or e.get("is_password")) for e in fresh.elements):
                 return False, "target_blocked", fresh
-            if self._image_change(observation, fresh, point) > 0.035:
+            if (observation.frame is not None and fresh.frame is not None
+                    and self._image_change(observation, fresh, point) > 0.035):
                 return False, "target_changed", fresh
         return True, "current", fresh
 
@@ -211,11 +348,19 @@ class BackgroundDesktop:
                  cancelled: Callable[[], bool] | None = None, return_observation=False):
         args = dict(args or {})
         sent = False
+        timings = {}
+        self._last_timings_ns = {}
+
+        def collect_timings():
+            for key, value in (getattr(self, "_last_timings_ns", {}) or {}).items():
+                timings[key] = timings.get(key, 0) + int(value)
+
         route = "uia" if action in {"invoke", "set_value", "type", "scroll", "toggle", "select", "expand"} else "window_message"
         try:
             if cancelled and cancelled():
                 raise BackgroundError("CANCELLED", "Operation cancelled")
             valid, reason, fresh = self.validate(ref, observation, action, args, cancelled=cancelled)
+            collect_timings()
             if not valid:
                 raise BackgroundError("STALE_OBSERVATION", reason)
             if self.api.target_busy(ref["hwnd"]):
@@ -224,7 +369,7 @@ class BackgroundDesktop:
             if route == "uia":
                 if not element_id:
                     if action == "scroll" and "x" in args and "y" in args:
-                        point = self._point(fresh.frame, args["x"], args["y"])
+                        point = self._point(fresh.frame, args["x"], args["y"], crop=fresh.crop)
                         candidates = [e for e in fresh.elements if "scroll" in e.get("patterns", [])
                                       and self._contains(e.get("bounds", {}), point)
                                       and not e.get("sensitive") and e.get("enabled")]
@@ -237,21 +382,25 @@ class BackgroundDesktop:
                 result = self._helper({**args, "operation": "action", "window": fresh.window, "action": action,
                                        "element_id": element_id,
                                        "target_signature": next(e for e in fresh.elements if e["id"] == element_id)}, cancelled)
+                collect_timings()
                 sent = bool(result.get("dispatched"))
                 verified = bool(result.get("verified"))
             elif action in {"click", "right_click", "double_click", "move", "drag"}:
                 frame = observation.frame
+                bounds_origin = observation.window["bounds"]
+                phys_width = frame.phys_width if frame else bounds_origin["right"] - bounds_origin["left"]
+                phys_height = frame.phys_height if frame else bounds_origin["bottom"] - bounds_origin["top"]
                 if element_id:
                     el = next(e for e in fresh.elements if e["id"] == element_id)
                     bounds = el["bounds"]
                     start = ((bounds["left"] + bounds["right"]) // 2,
                              (bounds["top"] + bounds["bottom"]) // 2)
-                    if not (0 <= start[0] < frame.phys_width and 0 <= start[1] < frame.phys_height):
+                    if not (0 <= start[0] < phys_width and 0 <= start[1] < phys_height):
                         raise BackgroundError("INVALID_PARAMETERS", "Element is outside the window")
                 else:
                     keys = ("x1", "y1") if action == "drag" else ("x", "y")
-                    start = self._point(frame, args.get(keys[0]), args.get(keys[1]))
-                end = self._point(frame, args.get("x2"), args.get("y2")) if action == "drag" else start
+                    start = self._observation_point(observation, args.get(keys[0]), args.get(keys[1]))
+                end = self._observation_point(observation, args["x2"], args["y2"]) if action == "drag" else start
                 self.api.require_visual_target(ref["hwnd"], *start)
                 if action == "drag":
                     self.api.require_visual_target(ref["hwnd"], *end)
@@ -294,23 +443,30 @@ class BackgroundDesktop:
             evidence = {"uia_readback": verified} if verified else {}
             after = None
             if expectation or return_observation:
-                after = self.observe(ref, max_edge=max(256, observation.frame.width, observation.frame.height),
+                max_edge = max(256, observation.frame.width, observation.frame.height) if observation.frame else 1600
+                after = self.observe(ref, max_edge=max_edge, mode=observation.mode,
+                                     region=_region_box(observation.crop),
+                                     allow_unmasked=getattr(observation, "_allow_unmasked", False),
                                      cancelled=cancelled)
+                collect_timings()
             if expectation:
                 evidence["expectation"] = self.check_expectation(after, expectation, cancelled=cancelled)
+                collect_timings()
                 verified = evidence["expectation"] is True
             receipt = {"status": "VERIFIED" if verified else "UNKNOWN", "route": route,
-                       "dispatched": sent, "evidence": evidence}
+                       "dispatched": sent, "evidence": evidence, "timings_ns": timings}
             if return_observation:
                 receipt["_observation"] = after
             return receipt
         except BackgroundError as exc:
             dispatched = bool(sent or exc.dispatched)
             return {"status": "UNKNOWN" if dispatched else "NOT_EXECUTED", "route": route,
-                    "dispatched": dispatched, "code": exc.code, "error": str(exc), "evidence": {}}
+                    "dispatched": dispatched, "code": exc.code, "error": str(exc),
+                    "evidence": {}, "timings_ns": timings}
         except Exception as exc:
             return {"status": "UNKNOWN" if sent else "NOT_EXECUTED", "route": route,
-                    "dispatched": sent, "code": "WORKER_ERROR", "error": str(exc), "evidence": {}}
+                    "dispatched": sent, "code": "WORKER_ERROR", "error": str(exc),
+                    "evidence": {}, "timings_ns": timings}
 
     def check_expectation(self, observation, expectation, cancelled=None):
         """Check a fresh observation; private value comparisons return only a boolean."""

@@ -1,0 +1,36 @@
+{
+  "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+  "app_versions": {
+    "browser": "Chrome (local synthetic fixture site)",
+    "cross_app": "Chrome + Windows Notepad (classic)",
+    "explorer": "Windows Explorer",
+    "notepad": "Windows Notepad (classic)"
+  },
+  "baseline_commit": "b60984e536f97b7e635e7ef4e50a67554bb2a61f",
+  "budgets": {
+    "max_model_calls": 40,
+    "timeout_s": 180
+  },
+  "dpi": 240,
+  "experiment": "rivulet-1.2-round01-hybrid-cua",
+  "frozen": true,
+  "machine": "SY-202412132035",
+  "max_model_calls": 40,
+  "prompt_template": "rivulet-1.2-round01-hybrid-cua:v1",
+  "prompt_template_hash": "cc90be01bfb28b836b98f50e13aca896e4eba2ede828f35a5a12916f6b1f2349",
+  "resolution": "3840x2560",
+  "sampling": {
+    "max_tokens": 512,
+    "seed": 20261230,
+    "temperature": 0.0,
+    "top_p": 1.0
+  },
+  "seed": 20261230,
+  "site_host": "127.0.0.1",
+  "site_port": 0,
+  "strategies": ["V", "S", "H", "A"],
+  "text_model": "qwen-plus",
+  "timeout_s": 180,
+  "vision_model": "qwen3-vl-plus",
+  "windows_version": "Windows-10-10.0.19045-SP0"
+}

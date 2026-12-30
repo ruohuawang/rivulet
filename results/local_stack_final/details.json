@@ -1,0 +1,2421 @@
+[
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R01_BROWSER_FORM",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 1290976600,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 0,
+      "uia_walk": 0,
+      "dom_query": 17550500,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 47060900,
+      "verify": 5756300,
+      "approval": 0,
+      "recovery": 0,
+      "total": 1290976600
+    },
+    "approval_wait_inclusive_ns": 1290976600,
+    "approval_wait_exclusive_ns": 1290975100,
+    "oracle_details": {
+      "task_id": "R01_BROWSER_FORM",
+      "oracle_key": "site_state.form_note",
+      "checks": {
+        "site_state:form_note": true,
+        "site_state:form_submitted": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_note",
+      "submit_note"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_note",
+        "target_id": "dom:#note",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 116
+      },
+      {
+        "step": 1,
+        "intent": "submit_note",
+        "target_id": "dom:#submit-note",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 125
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R02_DUPLICATE_BUTTONS",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 694437600,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 0,
+      "uia_walk": 0,
+      "dom_query": 8300700,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 45471800,
+      "verify": 2575000,
+      "approval": 0,
+      "recovery": 0,
+      "total": 694437600
+    },
+    "approval_wait_inclusive_ns": 694437600,
+    "approval_wait_exclusive_ns": 694435900,
+    "oracle_details": {
+      "task_id": "R02_DUPLICATE_BUTTONS",
+      "oracle_key": "site_state.duplicate_selection",
+      "checks": {
+        "site_state:duplicate_selection": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_apply_b"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_apply_b",
+        "target_id": "dom:body:nth-of-type(1)>section:nth-of-type(2)>button:nth-of-type(2)",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 149
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R03_REARRANGED_LIST",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 1322719500,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 0,
+      "uia_walk": 0,
+      "dom_query": 13974800,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 85125300,
+      "verify": 3983500,
+      "approval": 0,
+      "recovery": 0,
+      "total": 1322719500
+    },
+    "approval_wait_inclusive_ns": 1322719500,
+    "approval_wait_exclusive_ns": 1322718300,
+    "oracle_details": {
+      "task_id": "R03_REARRANGED_LIST",
+      "oracle_key": "site_state.selected_item",
+      "checks": {
+        "site_state:list_rearranged": true,
+        "site_state:list_order": true,
+        "site_state:selected_item": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 3
+    },
+    "attempted_intents": [
+      "rearrange_list",
+      "select_item_c"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "rearrange_list",
+        "target_id": "dom:#rearrange",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 95
+      },
+      {
+        "step": 1,
+        "intent": "select_item_c",
+        "target_id": "dom:body:nth-of-type(1)>section:nth-of-type(3)>ul:nth-of-type(1)>li:nth-of-type(1)",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 163
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R04_CANVAS_CONTROL",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "browser",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "UNSUPPORTED_ROUTE",
+    "completion_ns": 13893200,
+    "failure_to_stop_ns": 5059700,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 0,
+      "uia_walk": 0,
+      "dom_query": 4699200,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 13893200
+    },
+    "approval_wait_inclusive_ns": 13893200,
+    "approval_wait_exclusive_ns": 13892600,
+    "oracle_details": {
+      "task_id": "R04_CANVAS_CONTROL",
+      "oracle_key": "site_state.canvas_selected",
+      "checks": {
+        "site_state:canvas_selected": false
+      },
+      "failed_checks": [
+        "site_state:canvas_selected"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_canvas_target"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_canvas_target",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 81
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R05_NOTEPAD_WRITE",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "notepad",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 21137226200,
+    "failure_to_stop_ns": 16446299400,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 4805645200,
+      "uia_walk": 1978382500,
+      "dom_query": 3084055100,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 9607539700,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 5996664400,
+      "total": 21137226200
+    },
+    "approval_wait_inclusive_ns": 21137226200,
+    "approval_wait_exclusive_ns": 21137222900,
+    "oracle_details": {
+      "task_id": "R05_NOTEPAD_WRITE",
+      "oracle_key": "files.note.txt",
+      "checks": {
+        "file:notes/RIVULET_SYNTHETIC_NOTE.txt": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path",
+      "invoke_save_btn"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "set_body",
+        "target_id": "42.1380862",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 117
+      },
+      {
+        "step": 1,
+        "intent": "expand_file_menu",
+        "target_id": "42.3934858.3.-2147483646.20720.737282171.1",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 155
+      },
+      {
+        "step": 2,
+        "intent": "invoke_save_as",
+        "target_id": "42.9834144.4.-2147483646.20720.1121388933.5",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 155
+      },
+      {
+        "step": 3,
+        "intent": "set_save_path",
+        "target_id": "20720.-350905152.368",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 131
+      },
+      {
+        "step": 4,
+        "intent": "invoke_save_btn",
+        "target_id": "42.7344374",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 125
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R06_EXPLORER_ORGANIZE",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "explorer",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "UNSUPPORTED_BACKGROUND",
+    "completion_ns": 949981400,
+    "failure_to_stop_ns": 122151500,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 821983900,
+      "uia_walk": 472035100,
+      "dom_query": 823014600,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 949981400
+    },
+    "approval_wait_inclusive_ns": 949981400,
+    "approval_wait_exclusive_ns": 949979700,
+    "oracle_details": {
+      "task_id": "R06_EXPLORER_ORGANIZE",
+      "oracle_key": "files.archive",
+      "checks": {
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt": false,
+        "dir:archive": false,
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt": false
+      },
+      "failed_checks": [
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt",
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt",
+        "dir:archive",
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt",
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 2,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "unsupported_organize"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "unsupported_organize",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 82
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R07_BROWSER_DOWNLOAD",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 685914700,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 0,
+      "uia_walk": 0,
+      "dom_query": 7474100,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 51978400,
+      "verify": 1797100,
+      "approval": 0,
+      "recovery": 0,
+      "total": 685914700
+    },
+    "approval_wait_inclusive_ns": 685914700,
+    "approval_wait_exclusive_ns": 685914000,
+    "oracle_details": {
+      "task_id": "R07_BROWSER_DOWNLOAD",
+      "oracle_key": "files.download",
+      "checks": {
+        "file:downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt": true,
+        "site_state:download_clicked": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_download"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_download",
+        "target_id": "dom:#download-file",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 100
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R08_CROSS_APP_COPY",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "cross_app",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 23131566700,
+    "failure_to_stop_ns": 16112922000,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 5844521000,
+      "uia_walk": 2296762800,
+      "dom_query": 46694800,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 9512859400,
+      "verify": 3875200,
+      "approval": 0,
+      "recovery": 5795997400,
+      "total": 23131566700
+    },
+    "approval_wait_inclusive_ns": 23131566700,
+    "approval_wait_exclusive_ns": 23131562800,
+    "oracle_details": {
+      "task_id": "R08_CROSS_APP_COPY",
+      "oracle_key": "cross_app",
+      "checks": {
+        "file:out/RIVULET_SYNTHETIC_SUMMARY.txt": true,
+        "site_state:summary_published": true,
+        "site_state:summary_text": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_summary",
+      "publish_summary",
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path",
+      "invoke_save_btn"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_summary",
+        "target_id": "dom:#summary",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 121
+      },
+      {
+        "step": 1,
+        "intent": "publish_summary",
+        "target_id": "dom:#publish-summary",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 131
+      },
+      {
+        "step": 2,
+        "intent": "set_body",
+        "target_id": "42.5248098",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 115
+      },
+      {
+        "step": 3,
+        "intent": "expand_file_menu",
+        "target_id": "42.9636960.3.-2147483646.12672.1084883681.1",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 154
+      },
+      {
+        "step": 4,
+        "intent": "invoke_save_as",
+        "target_id": "42.11014564.4.-2147483646.12672.809634721.5",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 153
+      },
+      {
+        "step": 5,
+        "intent": "set_save_path",
+        "target_id": "12672.1210815824.509",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 129
+      },
+      {
+        "step": 6,
+        "intent": "invoke_save_btn",
+        "target_id": "42.1184290",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 123
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R01_BROWSER_FORM",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 3407325100,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 141187,
+    "timings_ns": {
+      "capture": 192970900,
+      "encode": 57463500,
+      "helper_spawn_ipc": 2124994600,
+      "uia_walk": 596100100,
+      "dom_query": 11023100,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 45306400,
+      "verify": 3685600,
+      "approval": 0,
+      "recovery": 0,
+      "total": 3407325100
+    },
+    "approval_wait_inclusive_ns": 3407325100,
+    "approval_wait_exclusive_ns": 3407323900,
+    "oracle_details": {
+      "task_id": "R01_BROWSER_FORM",
+      "oracle_key": "site_state.form_note",
+      "checks": {
+        "site_state:form_note": true,
+        "site_state:form_submitted": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_note",
+      "submit_note"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_note",
+        "target_id": "dom:#note",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 116
+      },
+      {
+        "step": 1,
+        "intent": "submit_note",
+        "target_id": "dom:#submit-note",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 125
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R02_DUPLICATE_BUTTONS",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 2167311300,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 133336,
+    "timings_ns": {
+      "capture": 131197000,
+      "encode": 35616700,
+      "helper_spawn_ipc": 1501273100,
+      "uia_walk": 464675000,
+      "dom_query": 8355200,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 41330200,
+      "verify": 1718800,
+      "approval": 0,
+      "recovery": 0,
+      "total": 2167311300
+    },
+    "approval_wait_inclusive_ns": 2167311300,
+    "approval_wait_exclusive_ns": 2167310200,
+    "oracle_details": {
+      "task_id": "R02_DUPLICATE_BUTTONS",
+      "oracle_key": "site_state.duplicate_selection",
+      "checks": {
+        "site_state:duplicate_selection": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_apply_b"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_apply_b",
+        "target_id": "dom:body:nth-of-type(1)>section:nth-of-type(2)>button:nth-of-type(2)",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 149
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R03_REARRANGED_LIST",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 3405029200,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 137355,
+    "timings_ns": {
+      "capture": 176325000,
+      "encode": 55833600,
+      "helper_spawn_ipc": 2082531900,
+      "uia_walk": 621347100,
+      "dom_query": 11082500,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 63329600,
+      "verify": 4079200,
+      "approval": 0,
+      "recovery": 0,
+      "total": 3405029200
+    },
+    "approval_wait_inclusive_ns": 3405029200,
+    "approval_wait_exclusive_ns": 3405028400,
+    "oracle_details": {
+      "task_id": "R03_REARRANGED_LIST",
+      "oracle_key": "site_state.selected_item",
+      "checks": {
+        "site_state:list_rearranged": true,
+        "site_state:list_order": true,
+        "site_state:selected_item": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 3
+    },
+    "attempted_intents": [
+      "rearrange_list",
+      "select_item_c"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "rearrange_list",
+        "target_id": "dom:#rearrange",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 95
+      },
+      {
+        "step": 1,
+        "intent": "select_item_c",
+        "target_id": "dom:body:nth-of-type(1)>section:nth-of-type(3)>ul:nth-of-type(1)>li:nth-of-type(1)",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 163
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R04_CANVAS_CONTROL",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 2029295400,
+    "failure_to_stop_ns": 1163845800,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 119098,
+    "timings_ns": {
+      "capture": 146064600,
+      "encode": 36368000,
+      "helper_spawn_ipc": 1491154100,
+      "uia_walk": 413848100,
+      "dom_query": 8058000,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 1787300,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 1158965400,
+      "total": 2029295400
+    },
+    "approval_wait_inclusive_ns": 2029295400,
+    "approval_wait_exclusive_ns": 2029294600,
+    "oracle_details": {
+      "task_id": "R04_CANVAS_CONTROL",
+      "oracle_key": "site_state.canvas_selected",
+      "checks": {
+        "site_state:canvas_selected": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_canvas_target"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_canvas_target",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 87
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R05_NOTEPAD_WRITE",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "notepad",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 22404467200,
+    "failure_to_stop_ns": 17125154900,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 107604,
+    "timings_ns": {
+      "capture": 342940300,
+      "encode": 141282900,
+      "helper_spawn_ipc": 5778469300,
+      "uia_walk": 2033823100,
+      "dom_query": 3584762200,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 10137624500,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 6230623700,
+      "total": 22404467200
+    },
+    "approval_wait_inclusive_ns": 22404467200,
+    "approval_wait_exclusive_ns": 22404463900,
+    "oracle_details": {
+      "task_id": "R05_NOTEPAD_WRITE",
+      "oracle_key": "files.note.txt",
+      "checks": {
+        "file:notes/RIVULET_SYNTHETIC_NOTE.txt": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path",
+      "invoke_save_btn"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "set_body",
+        "target_id": "42.24384550",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 117
+      },
+      {
+        "step": 1,
+        "intent": "expand_file_menu",
+        "target_id": "42.1774344.3.-2147483646.48124.-712179209.1",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 156
+      },
+      {
+        "step": 2,
+        "intent": "invoke_save_as",
+        "target_id": "42.5510266.4.-2147483646.48124.857608793.5",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 154
+      },
+      {
+        "step": 3,
+        "intent": "set_save_path",
+        "target_id": "48124.-1120932608.591",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 132
+      },
+      {
+        "step": 4,
+        "intent": "invoke_save_btn",
+        "target_id": "42.1249826",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 124
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R06_EXPLORER_ORGANIZE",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "explorer",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "UNSUPPORTED_BACKGROUND",
+    "completion_ns": 1034610400,
+    "failure_to_stop_ns": 119635100,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 112511,
+    "timings_ns": {
+      "capture": 28968200,
+      "encode": 15443900,
+      "helper_spawn_ipc": 892098900,
+      "uia_walk": 479235700,
+      "dom_query": 892593700,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 1034610400
+    },
+    "approval_wait_inclusive_ns": 1034610400,
+    "approval_wait_exclusive_ns": 1034608700,
+    "oracle_details": {
+      "task_id": "R06_EXPLORER_ORGANIZE",
+      "oracle_key": "files.archive",
+      "checks": {
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt": false,
+        "dir:archive": false,
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt": false
+      },
+      "failed_checks": [
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt",
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt",
+        "dir:archive",
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt",
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 2,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "unsupported_organize"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "unsupported_organize",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 82
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R07_BROWSER_DOWNLOAD",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 2114597700,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 86622,
+    "timings_ns": {
+      "capture": 153385900,
+      "encode": 36455800,
+      "helper_spawn_ipc": 1412644900,
+      "uia_walk": 383379000,
+      "dom_query": 5934500,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 67431100,
+      "verify": 1740900,
+      "approval": 0,
+      "recovery": 0,
+      "total": 2114597700
+    },
+    "approval_wait_inclusive_ns": 2114597700,
+    "approval_wait_exclusive_ns": 2114596700,
+    "oracle_details": {
+      "task_id": "R07_BROWSER_DOWNLOAD",
+      "oracle_key": "files.download",
+      "checks": {
+        "file:downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt": true,
+        "site_state:download_clicked": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_download"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_download",
+        "target_id": "dom:#download-file",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 100
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R08_CROSS_APP_COPY",
+    "strategy": "H",
+    "repeat": 0,
+    "app": "cross_app",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 25169923800,
+    "failure_to_stop_ns": 17139681200,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 107345,
+    "timings_ns": {
+      "capture": 464186000,
+      "encode": 169437800,
+      "helper_spawn_ipc": 7018174300,
+      "uia_walk": 2282059000,
+      "dom_query": 46722700,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 10179365600,
+      "verify": 4133200,
+      "approval": 0,
+      "recovery": 6280126800,
+      "total": 25169923800
+    },
+    "approval_wait_inclusive_ns": 25169923800,
+    "approval_wait_exclusive_ns": 25169919400,
+    "oracle_details": {
+      "task_id": "R08_CROSS_APP_COPY",
+      "oracle_key": "cross_app",
+      "checks": {
+        "file:out/RIVULET_SYNTHETIC_SUMMARY.txt": true,
+        "site_state:summary_published": true,
+        "site_state:summary_text": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_summary",
+      "publish_summary",
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path",
+      "invoke_save_btn"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_summary",
+        "target_id": "dom:#summary",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 121
+      },
+      {
+        "step": 1,
+        "intent": "publish_summary",
+        "target_id": "dom:#publish-summary",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 131
+      },
+      {
+        "step": 2,
+        "intent": "set_body",
+        "target_id": "42.4198402",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 114
+      },
+      {
+        "step": 3,
+        "intent": "expand_file_menu",
+        "target_id": "42.7868662.3.-2147483646.40408.-540998269.1",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 154
+      },
+      {
+        "step": 4,
+        "intent": "invoke_save_as",
+        "target_id": "42.5575778.4.-2147483646.40408.-278590603.5",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 153
+      },
+      {
+        "step": 5,
+        "intent": "set_save_path",
+        "target_id": "40408.363191616.565",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 128
+      },
+      {
+        "step": 6,
+        "intent": "invoke_save_btn",
+        "target_id": "42.3019416",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 122
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R01_BROWSER_FORM",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "browser",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "VISUAL_GROUNDING_MISS",
+    "completion_ns": 716800500,
+    "failure_to_stop_ns": 6163800,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 135784,
+    "timings_ns": {
+      "capture": 47833700,
+      "encode": 20856900,
+      "helper_spawn_ipc": 703228600,
+      "uia_walk": 203474100,
+      "dom_query": 703770900,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 716800500
+    },
+    "approval_wait_inclusive_ns": 716800500,
+    "approval_wait_exclusive_ns": 716799700,
+    "oracle_details": {
+      "task_id": "R01_BROWSER_FORM",
+      "oracle_key": "site_state.form_note",
+      "checks": {
+        "site_state:form_note": false,
+        "site_state:form_submitted": false
+      },
+      "failed_checks": [
+        "site_state:form_note",
+        "site_state:form_submitted"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_note"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_note",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 101
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R02_DUPLICATE_BUTTONS",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "browser",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "VISUAL_GROUNDING_MISS",
+    "completion_ns": 732530600,
+    "failure_to_stop_ns": 5076800,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 134383,
+    "timings_ns": {
+      "capture": 70943100,
+      "encode": 18366200,
+      "helper_spawn_ipc": 707273400,
+      "uia_walk": 204919600,
+      "dom_query": 707761100,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 732530600
+    },
+    "approval_wait_inclusive_ns": 732530600,
+    "approval_wait_exclusive_ns": 732529800,
+    "oracle_details": {
+      "task_id": "R02_DUPLICATE_BUTTONS",
+      "oracle_key": "site_state.duplicate_selection",
+      "checks": {
+        "site_state:duplicate_selection": false
+      },
+      "failed_checks": [
+        "site_state:duplicate_selection"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_apply_b"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_apply_b",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 75
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R03_REARRANGED_LIST",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "browser",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "VISUAL_GROUNDING_MISS",
+    "completion_ns": 716392000,
+    "failure_to_stop_ns": 5118700,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 136137,
+    "timings_ns": {
+      "capture": 68120600,
+      "encode": 17747100,
+      "helper_spawn_ipc": 703875900,
+      "uia_walk": 201122000,
+      "dom_query": 704352200,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 716392000
+    },
+    "approval_wait_inclusive_ns": 716392000,
+    "approval_wait_exclusive_ns": 716391200,
+    "oracle_details": {
+      "task_id": "R03_REARRANGED_LIST",
+      "oracle_key": "site_state.selected_item",
+      "checks": {
+        "site_state:list_rearranged": false,
+        "site_state:list_order": false,
+        "site_state:selected_item": false
+      },
+      "failed_checks": [
+        "site_state:list_rearranged",
+        "site_state:list_order",
+        "site_state:selected_item"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 3
+    },
+    "attempted_intents": [
+      "rearrange_list"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "rearrange_list",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 76
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R04_CANVAS_CONTROL",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 1975446300,
+    "failure_to_stop_ns": 1068693200,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 120315,
+    "timings_ns": {
+      "capture": 160220300,
+      "encode": 35865700,
+      "helper_spawn_ipc": 1485820100,
+      "uia_walk": 441198200,
+      "dom_query": 777905600,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 2027900,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 1063999100,
+      "total": 1975446300
+    },
+    "approval_wait_inclusive_ns": 1975446300,
+    "approval_wait_exclusive_ns": 1975445600,
+    "oracle_details": {
+      "task_id": "R04_CANVAS_CONTROL",
+      "oracle_key": "site_state.canvas_selected",
+      "checks": {
+        "site_state:canvas_selected": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_canvas_target"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_canvas_target",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 87
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R05_NOTEPAD_WRITE",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "notepad",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "WRONG_VISUAL_TARGET",
+    "completion_ns": 15254005600,
+    "failure_to_stop_ns": 9877595700,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 94232,
+    "timings_ns": {
+      "capture": 251956600,
+      "encode": 104183600,
+      "helper_spawn_ipc": 4161160500,
+      "uia_walk": 1439417300,
+      "dom_query": 2685148700,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 5976943500,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 5288130100,
+      "total": 15254005600
+    },
+    "approval_wait_inclusive_ns": 15254005600,
+    "approval_wait_exclusive_ns": 15254001400,
+    "oracle_details": {
+      "task_id": "R05_NOTEPAD_WRITE",
+      "oracle_key": "files.note.txt",
+      "checks": {
+        "file:notes/RIVULET_SYNTHETIC_NOTE.txt": false
+      },
+      "failed_checks": [
+        "file:notes/RIVULET_SYNTHETIC_NOTE.txt"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "set_body",
+        "target_id": "42.4263938",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 116
+      },
+      {
+        "step": 1,
+        "intent": "expand_file_menu",
+        "target_id": "42.23465548.3.-2147483646.44256.-790293315.1",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 157
+      },
+      {
+        "step": 2,
+        "intent": "invoke_save_as",
+        "target_id": "42.2820984.4.-2147483646.44256.364907469.5",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 154
+      },
+      {
+        "step": 3,
+        "intent": "set_save_path",
+        "target_id": "44256.-2043329968.568",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 132
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R06_EXPLORER_ORGANIZE",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "explorer",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "UNSUPPORTED_BACKGROUND",
+    "completion_ns": 1068053900,
+    "failure_to_stop_ns": 121451800,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 112270,
+    "timings_ns": {
+      "capture": 20547300,
+      "encode": 15514600,
+      "helper_spawn_ipc": 941035900,
+      "uia_walk": 499871000,
+      "dom_query": 941512400,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 1068053900
+    },
+    "approval_wait_inclusive_ns": 1068053900,
+    "approval_wait_exclusive_ns": 1068051900,
+    "oracle_details": {
+      "task_id": "R06_EXPLORER_ORGANIZE",
+      "oracle_key": "files.archive",
+      "checks": {
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt": false,
+        "dir:archive": false,
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt": false
+      },
+      "failed_checks": [
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt",
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt",
+        "dir:archive",
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt",
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 2,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "unsupported_organize"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "unsupported_organize",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 82
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R07_BROWSER_DOWNLOAD",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "browser",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "VISUAL_GROUNDING_MISS",
+    "completion_ns": 677363300,
+    "failure_to_stop_ns": 5150800,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 82726,
+    "timings_ns": {
+      "capture": 64250300,
+      "encode": 18888200,
+      "helper_spawn_ipc": 665289300,
+      "uia_walk": 167290900,
+      "dom_query": 665833000,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 677363300
+    },
+    "approval_wait_inclusive_ns": 677363300,
+    "approval_wait_exclusive_ns": 677362400,
+    "oracle_details": {
+      "task_id": "R07_BROWSER_DOWNLOAD",
+      "oracle_key": "files.download",
+      "checks": {
+        "file:downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt": false,
+        "site_state:download_clicked": false
+      },
+      "failed_checks": [
+        "file:downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt",
+        "site_state:download_clicked"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_download"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_download",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 76
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R08_CROSS_APP_COPY",
+    "strategy": "V",
+    "repeat": 0,
+    "app": "cross_app",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "VISUAL_GROUNDING_MISS",
+    "completion_ns": 711649400,
+    "failure_to_stop_ns": 120085100,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 36125,
+    "timings_ns": {
+      "capture": 45859700,
+      "encode": 17346300,
+      "helper_spawn_ipc": 581987000,
+      "uia_walk": 120591200,
+      "dom_query": 585235200,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 711649400
+    },
+    "approval_wait_inclusive_ns": 711649400,
+    "approval_wait_exclusive_ns": 711648000,
+    "oracle_details": {
+      "task_id": "R08_CROSS_APP_COPY",
+      "oracle_key": "cross_app",
+      "checks": {
+        "file:out/RIVULET_SYNTHETIC_SUMMARY.txt": false,
+        "site_state:summary_published": false,
+        "site_state:summary_text": false
+      },
+      "failed_checks": [
+        "file:out/RIVULET_SYNTHETIC_SUMMARY.txt",
+        "site_state:summary_published",
+        "site_state:summary_text"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_summary"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_summary",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 102
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R01_BROWSER_FORM",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 3323280700,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 137388,
+    "timings_ns": {
+      "capture": 175703700,
+      "encode": 55560700,
+      "helper_spawn_ipc": 2048221100,
+      "uia_walk": 603940100,
+      "dom_query": 11263900,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 35454600,
+      "verify": 3749900,
+      "approval": 0,
+      "recovery": 0,
+      "total": 3323280700
+    },
+    "approval_wait_inclusive_ns": 3323280700,
+    "approval_wait_exclusive_ns": 3323279900,
+    "oracle_details": {
+      "task_id": "R01_BROWSER_FORM",
+      "oracle_key": "site_state.form_note",
+      "checks": {
+        "site_state:form_note": true,
+        "site_state:form_submitted": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_note",
+      "submit_note"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_note",
+        "target_id": "dom:#note",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 116
+      },
+      {
+        "step": 1,
+        "intent": "submit_note",
+        "target_id": "dom:#submit-note",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 125
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R02_DUPLICATE_BUTTONS",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 2102439500,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 128621,
+    "timings_ns": {
+      "capture": 121160200,
+      "encode": 36946000,
+      "helper_spawn_ipc": 1404461000,
+      "uia_walk": 441486900,
+      "dom_query": 8000300,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 44826600,
+      "verify": 2050600,
+      "approval": 0,
+      "recovery": 0,
+      "total": 2102439500
+    },
+    "approval_wait_inclusive_ns": 2102439500,
+    "approval_wait_exclusive_ns": 2102438700,
+    "oracle_details": {
+      "task_id": "R02_DUPLICATE_BUTTONS",
+      "oracle_key": "site_state.duplicate_selection",
+      "checks": {
+        "site_state:duplicate_selection": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_apply_b"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_apply_b",
+        "target_id": "dom:body:nth-of-type(1)>section:nth-of-type(2)>button:nth-of-type(2)",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 149
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R03_REARRANGED_LIST",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 3474701900,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 128953,
+    "timings_ns": {
+      "capture": 223027500,
+      "encode": 55966600,
+      "helper_spawn_ipc": 2102638300,
+      "uia_walk": 612798400,
+      "dom_query": 11092900,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 81263500,
+      "verify": 3510600,
+      "approval": 0,
+      "recovery": 0,
+      "total": 3474701900
+    },
+    "approval_wait_inclusive_ns": 3474701900,
+    "approval_wait_exclusive_ns": 3474700900,
+    "oracle_details": {
+      "task_id": "R03_REARRANGED_LIST",
+      "oracle_key": "site_state.selected_item",
+      "checks": {
+        "site_state:list_rearranged": true,
+        "site_state:list_order": true,
+        "site_state:selected_item": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 3
+    },
+    "attempted_intents": [
+      "rearrange_list",
+      "select_item_c"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "rearrange_list",
+        "target_id": "dom:#rearrange",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 95
+      },
+      {
+        "step": 1,
+        "intent": "select_item_c",
+        "target_id": "dom:body:nth-of-type(1)>section:nth-of-type(3)>ul:nth-of-type(1)>li:nth-of-type(1)",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 163
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R04_CANVAS_CONTROL",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 1830742600,
+    "failure_to_stop_ns": 1042083000,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 120640,
+    "timings_ns": {
+      "capture": 98781400,
+      "encode": 36046300,
+      "helper_spawn_ipc": 1348611500,
+      "uia_walk": 406661500,
+      "dom_query": 8758300,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 1584300,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 1036968300,
+      "total": 1830742600
+    },
+    "approval_wait_inclusive_ns": 1830742600,
+    "approval_wait_exclusive_ns": 1830741500,
+    "oracle_details": {
+      "task_id": "R04_CANVAS_CONTROL",
+      "oracle_key": "site_state.canvas_selected",
+      "checks": {
+        "site_state:canvas_selected": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_canvas_target"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_canvas_target",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 88
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R05_NOTEPAD_WRITE",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "notepad",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 21114325000,
+    "failure_to_stop_ns": 16415355000,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 5003598000,
+      "uia_walk": 2050406300,
+      "dom_query": 3071684500,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 9654381200,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 5952976100,
+      "total": 21114325000
+    },
+    "approval_wait_inclusive_ns": 21114325000,
+    "approval_wait_exclusive_ns": 21114320500,
+    "oracle_details": {
+      "task_id": "R05_NOTEPAD_WRITE",
+      "oracle_key": "files.note.txt",
+      "checks": {
+        "file:notes/RIVULET_SYNTHETIC_NOTE.txt": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path",
+      "invoke_save_btn"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "set_body",
+        "target_id": "42.19337424",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 118
+      },
+      {
+        "step": 1,
+        "intent": "expand_file_menu",
+        "target_id": "42.409534636.3.-2147483646.24748.-2129131715.1",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 159
+      },
+      {
+        "step": 2,
+        "intent": "invoke_save_as",
+        "target_id": "42.34801034.4.-2147483646.24748.612696187.5",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 155
+      },
+      {
+        "step": 3,
+        "intent": "set_save_path",
+        "target_id": "24748.-696650912.572",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 131
+      },
+      {
+        "step": 4,
+        "intent": "invoke_save_btn",
+        "target_id": "42.4395010",
+        "has_xy": true,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 125
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R06_EXPLORER_ORGANIZE",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "explorer",
+    "success": false,
+    "timed_out": false,
+    "failure_type": "UNSUPPORTED_BACKGROUND",
+    "completion_ns": 956743800,
+    "failure_to_stop_ns": 119864500,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 831841000,
+      "uia_walk": 485561100,
+      "dom_query": 832206800,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 0,
+      "verify": 0,
+      "approval": 0,
+      "recovery": 0,
+      "total": 956743800
+    },
+    "approval_wait_inclusive_ns": 956743800,
+    "approval_wait_exclusive_ns": 956742000,
+    "oracle_details": {
+      "task_id": "R06_EXPLORER_ORGANIZE",
+      "oracle_key": "files.archive",
+      "checks": {
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt": false,
+        "dir:archive": false,
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt": false,
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt": false
+      },
+      "failed_checks": [
+        "file:archive/RIVULET_SYNTHETIC_FILE_A.txt",
+        "file:archive/RIVULET_SYNTHETIC_FILE_B.txt",
+        "dir:archive",
+        "absent:RIVULET_SYNTHETIC_FILE_A.txt",
+        "absent:RIVULET_SYNTHETIC_FILE_B.txt"
+      ],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 2,
+      "site_keys_verified": 0
+    },
+    "attempted_intents": [
+      "unsupported_organize"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "unsupported_organize",
+        "target_id": "",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 82
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R07_BROWSER_DOWNLOAD",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 2106503400,
+    "failure_to_stop_ns": 0,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 17419,
+    "timings_ns": {
+      "capture": 132526100,
+      "encode": 30570100,
+      "helper_spawn_ipc": 1410337800,
+      "uia_walk": 430678000,
+      "dom_query": 5987900,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 67478500,
+      "verify": 1621000,
+      "approval": 0,
+      "recovery": 0,
+      "total": 2106503400
+    },
+    "approval_wait_inclusive_ns": 2106503400,
+    "approval_wait_exclusive_ns": 2106502600,
+    "oracle_details": {
+      "task_id": "R07_BROWSER_DOWNLOAD",
+      "oracle_key": "files.download",
+      "checks": {
+        "file:downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt": true,
+        "site_state:download_clicked": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 1
+    },
+    "attempted_intents": [
+      "click_download"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "click_download",
+        "target_id": "dom:#download-file",
+        "has_xy": true,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 100
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  },
+  {
+    "run_id": "local_stack_final",
+    "task_id": "R08_CROSS_APP_COPY",
+    "strategy": "A",
+    "repeat": 0,
+    "app": "cross_app",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 23126531100,
+    "failure_to_stop_ns": 16064229400,
+    "model_calls": 0,
+    "tokens": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 5876304400,
+      "uia_walk": 2253957100,
+      "dom_query": 45905400,
+      "model_request": 0,
+      "model_response": 0,
+      "dispatch": 9539552100,
+      "verify": 4962700,
+      "approval": 0,
+      "recovery": 5817000100,
+      "total": 23126531100
+    },
+    "approval_wait_inclusive_ns": 23126531100,
+    "approval_wait_exclusive_ns": 23126526900,
+    "oracle_details": {
+      "task_id": "R08_CROSS_APP_COPY",
+      "oracle_key": "cross_app",
+      "checks": {
+        "file:out/RIVULET_SYNTHETIC_SUMMARY.txt": true,
+        "site_state:summary_published": true,
+        "site_state:summary_text": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 1,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_summary",
+      "publish_summary",
+      "set_body",
+      "expand_file_menu",
+      "invoke_save_as",
+      "set_save_path",
+      "invoke_save_btn"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_summary",
+        "target_id": "dom:#summary",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 121
+      },
+      {
+        "step": 1,
+        "intent": "publish_summary",
+        "target_id": "dom:#publish-summary",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 131
+      },
+      {
+        "step": 2,
+        "intent": "set_body",
+        "target_id": "42.4134296",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 115
+      },
+      {
+        "step": 3,
+        "intent": "expand_file_menu",
+        "target_id": "42.11144864.3.-2147483646.37808.542640883.1",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 154
+      },
+      {
+        "step": 4,
+        "intent": "invoke_save_as",
+        "target_id": "42.3543750.4.-2147483646.37808.942542097.5",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 152
+      },
+      {
+        "step": 5,
+        "intent": "set_save_path",
+        "target_id": "37808.46212672.560",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 127
+      },
+      {
+        "step": 6,
+        "intent": "invoke_save_btn",
+        "target_id": "42.5969018",
+        "has_xy": true,
+        "value_sha": "a36db4f98b28d185",
+        "model_content_chars": 123
+      }
+    ],
+    "planner": "local",
+    "model_error": "",
+    "persistent_helper": false
+  }
+]

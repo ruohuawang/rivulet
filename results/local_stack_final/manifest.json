@@ -1,0 +1,103 @@
+{
+  "app_versions": {
+    "browser": "[REDACTED sha256=32ce903177d8dfcf4587c97d3b0103c26bc54ba8961b8d3ded58c7e0c7afd65d len=89]",
+    "cross_app": "[REDACTED sha256=c723cfcc2b928058368a6b52d30c1d5242faccbaf84e39a852a1d43bf9f8c25e len=89]",
+    "explorer": "[REDACTED sha256=6c36b93330d6c8ff8b79e0f837c710e5ec1e732a89bbf691cfb5d9af0e36ec96 len=89]",
+    "notepad": "[REDACTED sha256=43ab49016b97b459f7731a8b994c9e5b1bd2c4eadc2ff69ebd5f7a57120c8f89 len=89]"
+  },
+  "baseline_commit": "b60984e536f97b7e635e7ef4e50a67554bb2a61f",
+  "budgets": {
+    "max_model_calls": 40,
+    "timeout_s": 180
+  },
+  "commit": "[REDACTED sha256=daee3b7744463429864df5638f36912d30f181adacb846d539f21741b001e2c6 len=40]",
+  "created_utc": "2026-12-30T09:48:50Z",
+  "dpi": 240,
+  "helper_ablation": {
+    "iterations": 8,
+    "modes": {
+      "oneshot": {
+        "capture": {
+          "n": 16,
+          "p50_ms": 30.21,
+          "p95_ms": 81.87
+        },
+        "encode": {
+          "n": 16,
+          "p50_ms": 8.76,
+          "p95_ms": 21.68
+        },
+        "helper_spawn_ipc": {
+          "n": 16,
+          "p50_ms": 647.13,
+          "p95_ms": 787.52
+        },
+        "uia_walk": {
+          "n": 16,
+          "p50_ms": 202.85,
+          "p95_ms": 233.84
+        }
+      },
+      "persistent": {
+        "capture": {
+          "n": 16,
+          "p50_ms": 31.69,
+          "p95_ms": 74.38
+        },
+        "encode": {
+          "n": 16,
+          "p50_ms": 2.07,
+          "p95_ms": 18.22
+        },
+        "helper_spawn_ipc": {
+          "n": 16,
+          "p50_ms": 236.06,
+          "p95_ms": 511.6
+        },
+        "uia_walk": {
+          "n": 16,
+          "p50_ms": 115.9,
+          "p95_ms": 193.61
+        }
+      }
+    }
+  },
+  "machine": "SY-202412132035",
+  "model_usage": {
+    "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "api_key_present": true,
+    "calls": 0,
+    "text_model": "qwen-plus",
+    "timings_ns": {
+      "model_request": 0,
+      "model_response": 0
+    },
+    "tokens": {
+      "completion_tokens": 0,
+      "prompt_tokens": 0
+    },
+    "vision_model": "qwen3-vl-plus"
+  },
+  "persistent_helper": false,
+  "planner": "local",
+  "prompt_template_hash": "cc90be01bfb28b836b98f50e13aca896e4eba2ede828f35a5a12916f6b1f2349",
+  "repeats": 1,
+  "results_dir": "results\\local_stack_final",
+  "run_id": "local_stack_final",
+  "sampling": {
+    "max_tokens": 512,
+    "seed": 20261230,
+    "temperature": 0.0,
+    "top_p": 1.0
+  },
+  "seed": 20261230,
+  "site_state_url": "http://127.0.0.1:18761/state",
+  "strategy_order": [
+    "S",
+    "H",
+    "V",
+    "A"
+  ],
+  "text_model": "qwen-plus",
+  "vision_model": "qwen3-vl-plus"
+}

@@ -21,6 +21,14 @@ dist/
 .ruff_cache/
 .pytest-basetemp/
 
+# Round 01 experiment runtime data (Chrome profiles and debug runs)
+results/*
+!results/local_stack_final/
+!results/pilot_s_r01i/
+!results/pilot_s_all2/
+!results/e3_blocked_default/
+!results/e4_blocked_default/
+
 # Local workspace and runtime data
 rivulet-workspace/
 output/

@@ -20,7 +20,7 @@ from rivulet.integrations.cua_schema import (
 )
 from rivulet.stream.screen import visual_diff_ratio
 
-SEMANTIC_ACTIONS = frozenset(("invoke", "set_value"))
+SEMANTIC_ACTIONS = frozenset(("invoke", "set_value", "expand", "toggle", "select"))
 BACKGROUND_INPUTS = INPUT_ACTIONS | SEMANTIC_ACTIONS
 
 
@@ -107,6 +107,28 @@ class BackgroundSessions:
         session.recording_allowed = True
         return current
 
+    def resolve_by_oracle(self, session_id: str, action_id: str,
+                          source: str = "independent_oracle") -> bool:
+        """Resolve an UNKNOWN pending action using independent postcondition evidence.
+
+        This never replays input; it only records that an external oracle verified
+        the resulting state. Callers must have taken a fresh observation and
+        checked the independent fixture/file/HTTP state before calling.
+        """
+        journal = self.context.state.load(session_id) or {}
+        record = next((entry for entry in journal.get("pending_actions", [])
+                       if entry.get("action_id") == action_id
+                       and entry.get("status") in ("UNKNOWN", "DISPATCHED")), None)
+        if record is None:
+            return False
+        record = dict(record)
+        record["status"] = "VERIFIED"
+        record["receipt"] = {"status": "VERIFIED", "route": "oracle", "dispatched": True}
+        record["oracle_evidence"] = str(source)
+        self.context.state.record_action(session_id, record)
+        self.context.state.append_verified(session_id, record)
+        return True
+
     def observe(self, session_id: str, *, image: bool = False, elements: bool = True) -> dict:
         session = self.session(session_id)
         observation = self.provider().observe(session.window, max_edge=1600, quality=75, include_uia=True)
@@ -119,7 +141,15 @@ class BackgroundSessions:
         now = float(self.context.clock())
         token = "obs1." + uuid.uuid4().hex
         session.observation, session.token, session.captured_at = observation, token, now
-        metadata = frame.meta()
+        if frame is None:
+            # Semantic observations carry no pixel frame; publish geometry only.
+            bounds = observation.window.get("bounds") or {}
+            metadata = {"width": 0, "height": 0,
+                        "phys_width": bounds.get("right", 0) - bounds.get("left", 0),
+                        "phys_height": bounds.get("bottom", 0) - bounds.get("top", 0),
+                        "label": "semantic"}
+        else:
+            metadata = frame.meta()
         payload = {
             "token": token, "frame": metadata, "window": dict(observation.window),
             "display": {"dpi": observation.window.get("dpi")},
@@ -136,7 +166,7 @@ class BackgroundSessions:
         action = params.get("action")
         action_id = str(params.get("action_id") or uuid.uuid4().hex)
         result = {"action_id": action_id, "action": action, "status": "NOT_EXECUTED",
-                  "code": "OK", "error": "", "details": {}, "observation": None}
+                  "code": "", "error": "", "details": {}, "observation": None}
 
         def failure(code, message, status="NOT_EXECUTED"):
             return {**result, "code": code, "error": str(message), "status": status}
@@ -200,7 +230,9 @@ class BackgroundSessions:
                 float(self.context.clock()) - session.captured_at > OBSERVATION_TTL_S
             ):
                 return failure("STALE_OBSERVATION", "Observe the selected window again")
-            frame = session.observation.frame.meta()
+            frame = (session.observation.frame.meta()
+                     if session.observation.frame is not None else
+                     {"width": 0, "height": 0, "phys_width": 0, "phys_height": 0})
             if action in SEMANTIC_ACTIONS or (
                 action in ("click", "right_click", "double_click", "move") and params.get("element_id")
             ):

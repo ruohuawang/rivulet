@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rivulet Synthetic Download</title>
+</head>
+<body>
+<h1>RIVULET_SYNTHETIC_DOWNLOAD_PAGE</h1>
+<p>Serves a local synthetic text file attachment only.</p>
+<a id="download-file" href="/download.txt" download="RIVULET_SYNTHETIC_DOWNLOAD.txt">Download RIVULET_SYNTHETIC_DOWNLOAD.txt</a>
+<p id="download-status">RIVULET_SYNTHETIC_NONE</p>
+<script>
+(function () {
+  document.getElementById("download-file").addEventListener("click", function () {
+    fetch("/update", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({download_clicked: true})
+    }).then(function (r) { return r.json(); }).then(function (state) {
+      document.getElementById("download-status").textContent =
+        state.download_clicked ? "RIVULET_SYNTHETIC_DOWNLOAD_CLICKED" : "RIVULET_SYNTHETIC_NONE";
+    });
+  });
+})();
+</script>
+</body>
+</html>

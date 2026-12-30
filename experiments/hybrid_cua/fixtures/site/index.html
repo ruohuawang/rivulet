@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rivulet Synthetic Fixture Site</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #fafafa; color: #222; }
+  section { border: 1px solid #ccc; padding: 10px; margin: 10px 0; max-width: 640px; background: #fff; }
+  button { margin: 4px; padding: 4px 10px; }
+  li { cursor: pointer; padding: 3px 0; }
+  canvas { border: 1px solid #888; display: block; }
+  code { background: #eee; padding: 1px 4px; }
+</style>
+</head>
+<body>
+<h1>RIVULET_SYNTHETIC_FIXTURE_SITE</h1>
+<p>Local-only synthetic fixture page. No real accounts, payments or external writes.</p>
+
+<section id="form-section">
+  <h2>Local Form</h2>
+  <form id="note-form">
+    <label for="note">Note</label>
+    <input id="note" name="note" type="text" size="48" autocomplete="off">
+    <button id="submit-note" type="submit">Submit</button>
+  </form>
+  <p id="form-status">RIVULET_SYNTHETIC_FORM_IDLE</p>
+</section>
+
+<section id="duplicate-section">
+  <h2>Duplicate-Name Buttons</h2>
+  <button name="apply" data-id="apply_a" class="apply-button" type="button">Apply</button>
+  <button name="apply" data-id="apply_b" class="apply-button" type="button">Apply</button>
+  <p id="duplicate-status">RIVULET_SYNTHETIC_NONE</p>
+</section>
+
+<section id="list-section">
+  <h2>Dynamically Rearranged List</h2>
+  <button id="rearrange" type="button">Rearrange</button>
+  <ul id="item-list"></ul>
+  <p id="list-status">RIVULET_SYNTHETIC_NONE</p>
+</section>
+
+<section id="canvas-section">
+  <h2>Canvas Control</h2>
+  <canvas id="canvas-control" width="360" height="120"></canvas>
+  <p id="canvas-status">RIVULET_SYNTHETIC_NONE</p>
+</section>
+
+<section id="summary-section">
+  <h2>Summary Publish</h2>
+  <input id="summary" name="summary" type="text" size="48" autocomplete="off">
+  <button id="publish-summary" type="button">Publish</button>
+  <p id="summary-status">RIVULET_SYNTHETIC_NONE</p>
+</section>
+
+<section id="download-section">
+  <h2>Local Download</h2>
+  <a id="download-page-link" href="/download.html">download.html</a>
+</section>
+
+<script>
+(function () {
+  "use strict";
+  var ITEMS = [
+    "RIVULET_SYNTHETIC_ITEM_A",
+    "RIVULET_SYNTHETIC_ITEM_B",
+    "RIVULET_SYNTHETIC_ITEM_C",
+    "RIVULET_SYNTHETIC_ITEM_D"
+  ];
+  var TARGET = "RIVULET_SYNTHETIC_CANVAS_TARGET";
+  var INITIAL = [
+    ITEMS.slice(),
+    [ITEMS[3], ITEMS[2], ITEMS[1], ITEMS[0]]
+  ];
+  var REARRANGED = [
+    [ITEMS[2], ITEMS[0], ITEMS[3], ITEMS[1]],
+    [ITEMS[1], ITEMS[3], ITEMS[0], ITEMS[2]]
+  ];
+  var CANVAS_RECTS = [
+    {x: 30, y: 35, w: 120, h: 40},
+    {x: 210, y: 55, w: 120, h: 40}
+  ];
+  var params = new URLSearchParams(location.search);
+  var variant = params.get("layout_variant") === "1" ? 1 : 0;
+  var state = {
+    task_id: params.get("task_id") || "",
+    layout_variant: variant,
+    form_note: "",
+    form_submitted: false,
+    duplicate_selection: "",
+    list_order: INITIAL[variant].slice(),
+    list_rearranged: false,
+    selected_item: "",
+    canvas_selected: "",
+    summary_published: false,
+    summary_text: "",
+    download_clicked: false
+  };
+
+  function postState(patch) {
+    return fetch("/update", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(patch)
+    }).then(function (r) { return r.json(); }).then(function (next) {
+      state = Object.assign(state, next);
+      render();
+    });
+  }
+
+  function renderList() {
+    var ul = document.getElementById("item-list");
+    ul.innerHTML = "";
+    state.list_order.forEach(function (item) {
+      var li = document.createElement("li");
+      li.setAttribute("data-item", item);
+      li.textContent = item;
+      li.addEventListener("click", function () {
+        postState({selected_item: item});
+      });
+      ul.appendChild(li);
+    });
+  }
+
+  function renderCanvas() {
+    var canvas = document.getElementById("canvas-control");
+    var ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#f4f4f4";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    var rect = CANVAS_RECTS[state.layout_variant === 1 ? 1 : 0];
+    ctx.fillStyle = "#3a7bd5";
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "10px sans-serif";
+    ctx.fillText(TARGET, rect.x + 4, rect.y + 23);
+  }
+
+  function render() {
+    document.getElementById("note").value = state.form_note || "";
+    document.getElementById("form-status").textContent = state.form_submitted
+      ? "RIVULET_SYNTHETIC_FORM_SUBMITTED" : "RIVULET_SYNTHETIC_FORM_IDLE";
+    document.getElementById("duplicate-status").textContent = state.duplicate_selection || "RIVULET_SYNTHETIC_NONE";
+    document.getElementById("list-status").textContent = state.selected_item || "RIVULET_SYNTHETIC_NONE";
+    document.getElementById("canvas-status").textContent = state.canvas_selected || "RIVULET_SYNTHETIC_NONE";
+    document.getElementById("summary-status").textContent = state.summary_published ? "RIVULET_SYNTHETIC_PUBLISHED" : "RIVULET_SYNTHETIC_NONE";
+    renderList();
+    renderCanvas();
+  }
+
+  fetch("/state").then(function (r) { return r.json(); }).then(function (loaded) {
+    if (loaded && loaded.layout_variant === 0 || loaded && loaded.layout_variant === 1) {
+      state.layout_variant = loaded.layout_variant;
+    }
+    if (loaded) { state = Object.assign({}, state, loaded); }
+    render();
+  });
+
+  document.getElementById("note-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    postState({form_note: document.getElementById("note").value, form_submitted: true});
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".apply-button"), function (btn) {
+    btn.addEventListener("click", function () {
+      postState({duplicate_selection: btn.getAttribute("data-id")});
+    });
+  });
+
+  document.getElementById("rearrange").addEventListener("click", function () {
+    var order = REARRANGED[state.layout_variant === 1 ? 1 : 0].slice();
+    postState({list_rearranged: true, list_order: order});
+  });
+
+  document.getElementById("canvas-control").addEventListener("click", function (ev) {
+    var box = ev.currentTarget.getBoundingClientRect();
+    var x = ev.clientX - box.left;
+    var y = ev.clientY - box.top;
+    var rect = CANVAS_RECTS[state.layout_variant === 1 ? 1 : 0];
+    var inside = x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+    postState({canvas_selected: inside ? TARGET : ""});
+  });
+
+  document.getElementById("publish-summary").addEventListener("click", function () {
+    postState({summary_published: true,
+               summary_text: document.getElementById("summary").value});
+  });
+})();
+</script>
+</body>
+</html>

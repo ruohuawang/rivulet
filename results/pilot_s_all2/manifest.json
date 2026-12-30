@@ -1,0 +1,51 @@
+{
+  "app_versions": {
+    "browser": "[REDACTED sha256=9c02369d4d029210c596f029e62fcc7db768247490d0cc6880f727d6324cd844 len=15]",
+    "cross_app": "[REDACTED sha256=9c02369d4d029210c596f029e62fcc7db768247490d0cc6880f727d6324cd844 len=15]",
+    "explorer": "[REDACTED sha256=9c02369d4d029210c596f029e62fcc7db768247490d0cc6880f727d6324cd844 len=15]",
+    "notepad": "[REDACTED sha256=9c02369d4d029210c596f029e62fcc7db768247490d0cc6880f727d6324cd844 len=15]"
+  },
+  "baseline_commit": "b60984e536f97b7e635e7ef4e50a67554bb2a61f",
+  "budgets": {
+    "max_model_calls": 40,
+    "timeout_s": 180
+  },
+  "commit": "[REDACTED sha256=daee3b7744463429864df5638f36912d30f181adacb846d539f21741b001e2c6 len=40]",
+  "created_utc": "2026-12-30T09:09:16Z",
+  "dpi": 96,
+  "helper_ablation": null,
+  "machine": "SY-202412132035",
+  "model_usage": {
+    "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "api_key_present": true,
+    "calls": 16,
+    "text_model": "qwen-plus",
+    "timings_ns": {
+      "model_request": 17253111000,
+      "model_response": 39900
+    },
+    "tokens": {
+      "completion_tokens": 439,
+      "prompt_tokens": 30618
+    },
+    "vision_model": "qwen3-vl-plus"
+  },
+  "persistent_helper": false,
+  "prompt_template_hash": "cc90be01bfb28b836b98f50e13aca896e4eba2ede828f35a5a12916f6b1f2349",
+  "repeats": 1,
+  "results_dir": "results\\pilot_s_all2",
+  "run_id": "pilot_s_all2",
+  "sampling": {
+    "max_tokens": 512,
+    "seed": 20261230,
+    "temperature": 0.0,
+    "top_p": 1.0
+  },
+  "seed": 20261230,
+  "site_state_url": "http://127.0.0.1:18761/state",
+  "strategy_order": [
+    "S"
+  ],
+  "text_model": "qwen-plus",
+  "vision_model": "qwen3-vl-plus"
+}

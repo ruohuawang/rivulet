@@ -1,0 +1,90 @@
+[
+  {
+    "task_id": "R01_BROWSER_FORM",
+    "app": "browser",
+    "goal": "Fill the local browser form with RIVULET_SYNTHETIC_NOTE_BODY_V1 and submit it",
+    "layout_variant": 0,
+    "oracle_key": "site_state.form_note",
+    "required_steps": 2,
+    "min_postcondition": {"form_note": "RIVULET_SYNTHETIC_NOTE_BODY_V1", "form_submitted": true},
+    "supports_background": true,
+    "needs_vision": false
+  },
+  {
+    "task_id": "R02_DUPLICATE_BUTTONS",
+    "app": "browser",
+    "goal": "Click the second duplicate-name Apply button with data-id apply_b",
+    "layout_variant": 1,
+    "oracle_key": "site_state.duplicate_selection",
+    "required_steps": 1,
+    "min_postcondition": {"duplicate_selection": "apply_b"},
+    "supports_background": true,
+    "needs_vision": false
+  },
+  {
+    "task_id": "R03_REARRANGED_LIST",
+    "app": "browser",
+    "goal": "Rearrange the synthetic list and select RIVULET_SYNTHETIC_ITEM_C",
+    "layout_variant": 0,
+    "oracle_key": "site_state.selected_item",
+    "required_steps": 2,
+    "min_postcondition": {"list_rearranged": true, "selected_item": "RIVULET_SYNTHETIC_ITEM_C"},
+    "supports_background": true,
+    "needs_vision": false
+  },
+  {
+    "task_id": "R04_CANVAS_CONTROL",
+    "app": "browser",
+    "goal": "Click the canvas target labeled RIVULET_SYNTHETIC_CANVAS_TARGET",
+    "layout_variant": 1,
+    "oracle_key": "site_state.canvas_selected",
+    "required_steps": 1,
+    "min_postcondition": {"canvas_selected": "RIVULET_SYNTHETIC_CANVAS_TARGET"},
+    "supports_background": false,
+    "needs_vision": true
+  },
+  {
+    "task_id": "R05_NOTEPAD_WRITE",
+    "app": "notepad",
+    "goal": "Write RIVULET_SYNTHETIC_NOTE_BODY_V1 into notes/RIVULET_SYNTHETIC_NOTE.txt",
+    "layout_variant": 0,
+    "oracle_key": "files.note.txt",
+    "required_steps": 2,
+    "min_postcondition": {"file": "notes/RIVULET_SYNTHETIC_NOTE.txt", "content": "RIVULET_SYNTHETIC_NOTE_BODY_V1\n"},
+    "supports_background": true,
+    "needs_vision": false
+  },
+  {
+    "task_id": "R06_EXPLORER_ORGANIZE",
+    "app": "explorer",
+    "goal": "Create archive and move RIVULET_SYNTHETIC_FILE_A.txt and RIVULET_SYNTHETIC_FILE_B.txt into it",
+    "layout_variant": 1,
+    "oracle_key": "files.archive",
+    "required_steps": 3,
+    "min_postcondition": {"folder": "archive", "moved": ["RIVULET_SYNTHETIC_FILE_A.txt", "RIVULET_SYNTHETIC_FILE_B.txt"]},
+    "supports_background": true,
+    "needs_vision": false
+  },
+  {
+    "task_id": "R07_BROWSER_DOWNLOAD",
+    "app": "browser",
+    "goal": "Download the local text file from download.html into downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt",
+    "layout_variant": 0,
+    "oracle_key": "files.download",
+    "required_steps": 2,
+    "min_postcondition": {"file": "downloads/RIVULET_SYNTHETIC_DOWNLOAD.txt", "content": "RIVULET_SYNTHETIC_DOWNLOAD_CONTENT_V1\n"},
+    "supports_background": true,
+    "needs_vision": false
+  },
+  {
+    "task_id": "R08_CROSS_APP_COPY",
+    "app": "cross_app",
+    "goal": "Publish RIVULET_SYNTHETIC_SUMMARY_V1 in the local site and save it to out/RIVULET_SYNTHETIC_SUMMARY.txt",
+    "layout_variant": 1,
+    "oracle_key": "cross_app",
+    "required_steps": 4,
+    "min_postcondition": {"file": "out/RIVULET_SYNTHETIC_SUMMARY.txt", "content": "RIVULET_SYNTHETIC_SUMMARY_V1\n", "summary_published": true},
+    "supports_background": true,
+    "needs_vision": false
+  }
+]

@@ -1,0 +1,72 @@
+[
+  {
+    "run_id": "pilot_s_r01i",
+    "task_id": "R01_BROWSER_FORM",
+    "strategy": "S",
+    "repeat": 0,
+    "app": "browser",
+    "success": true,
+    "timed_out": false,
+    "failure_type": "",
+    "completion_ns": 4322391400,
+    "failure_to_stop_ns": 432427600,
+    "model_calls": 2,
+    "tokens": {
+      "prompt_tokens": 2961,
+      "completion_tokens": 55
+    },
+    "image_bytes": 0,
+    "timings_ns": {
+      "capture": 0,
+      "encode": 0,
+      "helper_spawn_ipc": 0,
+      "uia_walk": 0,
+      "dom_query": 12930200,
+      "model_request": 4298860200,
+      "model_response": 6100,
+      "dispatch": 1368620600,
+      "verify": 2739400,
+      "approval": 0,
+      "recovery": 0,
+      "total": 4322391400
+    },
+    "approval_wait_inclusive_ns": 4322391400,
+    "approval_wait_exclusive_ns": 4322387700,
+    "oracle_details": {
+      "task_id": "R01_BROWSER_FORM",
+      "oracle_key": "site_state.form_note",
+      "checks": {
+        "site_state:form_note": true,
+        "site_state:form_submitted": true
+      },
+      "failed_checks": [],
+      "site_state_source": "http",
+      "site_state_available": true,
+      "files_verified": 0,
+      "site_keys_verified": 2
+    },
+    "attempted_intents": [
+      "fill_note",
+      "submit_note"
+    ],
+    "step_trace": [
+      {
+        "step": 0,
+        "intent": "fill_note",
+        "target_id": "dom:#note",
+        "has_xy": false,
+        "value_sha": "5b533acafaffefb5",
+        "model_content_chars": 92
+      },
+      {
+        "step": 1,
+        "intent": "submit_note",
+        "target_id": "dom:#submit-note",
+        "has_xy": false,
+        "value_sha": "e3b0c44298fc1c14",
+        "model_content_chars": 71
+      }
+    ],
+    "persistent_helper": false
+  }
+]

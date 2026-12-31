@@ -376,7 +376,7 @@ class DesktopController:
     def submit(self, draft: TaskDraft, *, source: str = "desktop",
                browser: Optional[bool] = None,
                browser_options: Optional[dict] = None,
-               task_id: Optional[str] = None) -> Optional[str]:
+               task_id: Optional[str] = None, model_client=None) -> Optional[str]:
         """提交结构化 TaskRequest：预分配 task_id、暂存附件、按 artifact_id 引用。
 
         内部路径不注入模型文本；附件暂存失败回滚本次创建的文件，提交失败释放引用。
@@ -416,7 +416,7 @@ class DesktopController:
         self._last_request = request
         if self._use_core():
             try:
-                self._submit_core_task(tid=tid, text=text, attachments=refs, source=source)
+                self._submit_core_task(tid=tid, text=text, attachments=refs, source=source, model_client=model_client)
             except Exception:
                 self.artifact_store.release(tid)
                 raise
@@ -442,7 +442,7 @@ class DesktopController:
         return tid
 
     # ── shared CUA Core task execution (T1 default entry) ─────────
-    def _submit_core_task(self, *, tid: str, text: str, attachments, source: str) -> None:
+    def _submit_core_task(self, *, tid: str, text: str, attachments, source: str, model_client=None) -> None:
         # Task switch: the controller runs one ordinary desktop task at a time;
         # a newly submitted task cancels the previous one's scope (its owned
         # authorization/window/browser resources are released by its runner).
@@ -466,7 +466,7 @@ class DesktopController:
         record = {"task_id": tid, "task": text, "source": source, "scope": scope,
                   "cancel": cancel, "token": token, "started": time.time(),
                   "status": "queued", "thread": None,
-                  "attachments": tuple(attachments or ())}
+                  "attachments": tuple(attachments or ()), "model_client": model_client}
         with self._core_lock:
             self._core_tasks[tid] = record
         self._record_route(
@@ -525,6 +525,7 @@ class DesktopController:
             }
             with self._core_lock:
                 self._core_tasks.pop(tid, None)
+                record.pop("model_client", None)
                 self._core_results[tid] = dict(result)
                 while len(self._core_results) > 64:
                     self._core_results.pop(next(iter(self._core_results)), None)
@@ -547,10 +548,21 @@ class DesktopController:
 
     def _run_core_loop(self, record: dict, adapter, cancel_check) -> dict:
         llm = getattr(self.runtime, "llm", None)
-        client = getattr(llm, "client", None)
+        client = record.get("model_client") or getattr(llm, "client", None)
+        guard = None
         if client is None:
-            return {"status": "error",
-                    "error": "当前模型客户端不可用，无法运行共享 CUA Core 任务"}
+            from rivulet.stream.llm import build_stream_llm_config
+            from rivulet.core import LLMClient
+            from rivulet.effects.egress_guard import EgressGuard
+            config, _ = build_stream_llm_config()
+            if not config.api_key and not config.inner_mode:
+                return {"status": "error", "error": "桌面任务的模型尚未配置"}
+            guard = EgressGuard(allow_policy_only=True)
+            try:
+                client = LLMClient(config, egress_guard=guard)
+            except BaseException:
+                guard.close()
+                raise
         from rivulet.core import AgentLoop, ToolRegistry
         from rivulet.desktop.native_adapter import register_native_cua_tools
 
@@ -577,7 +589,7 @@ class DesktopController:
         loop = AgentLoop(
             client, system_prompt=system_prompt,
             tool_defs=registry.get_definitions(), tool_dispatch=registry.dispatch,
-            max_turns=12, interrupt_event=record["cancel"],
+            interrupt_event=record["cancel"],
             serial_tool_names=set(tools))
         try:
             loop.egress_task_id = f"task-{record['task_id']}"
@@ -586,7 +598,11 @@ class DesktopController:
             pass
         self._emit_controller_event("state", {
             "task_id": record["task_id"], "state": "thinking"})
-        result = loop.run(messages, stream=True)
+        try:
+            result = loop.run(messages, stream=True)
+        finally:
+            if guard is not None:
+                guard.close()
         content = str(getattr(result, "content", "") or "")
         stop_reason = str(getattr(result, "stop_reason", "") or "")
         error = str(getattr(result, "error", "") or "")

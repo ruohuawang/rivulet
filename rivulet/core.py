@@ -81,25 +81,25 @@ event_bus = EventBus()
 # ─── 预算管理 ────────────────────────────────────────────────────────────
 
 class TurnBudget:
-    def __init__(self, max_turns=30):
+    def __init__(self, max_turns=None):
         self.max_turns = max_turns
         self.used = 0
         self.retries = 0
         self.max_retries = 3
 
     @property
-    def remaining(self) -> int:
-        return self.max_turns - self.used
+    def remaining(self) -> int | None:
+        return None if self.max_turns is None else self.max_turns - self.used
 
     def consume(self) -> bool:
-        if self.used >= self.max_turns:
+        if self.exhausted:
             return False
         self.used += 1
         return True
 
     @property
     def exhausted(self) -> bool:
-        return self.used >= self.max_turns
+        return self.max_turns is not None and self.used >= self.max_turns
 
 # ─── rivulet 工作区 ─────────────────────────────────────────────────────
 
@@ -996,7 +996,7 @@ _MAX_TRUNCATED_IN_ROW = 2  # 连续截断阈值：超过即终止循环（模型
 
 
 class AgentLoop:
-    def __init__(self, llm, system_prompt="", tool_defs=None, tool_dispatch=None, max_turns=30, on_token=None, on_phase_change=None, on_envelope=None, on_usage=None, interrupt_event=None, serial_tool_names=None, poll_steer=None):
+    def __init__(self, llm, system_prompt="", tool_defs=None, tool_dispatch=None, max_turns=None, on_token=None, on_phase_change=None, on_envelope=None, on_usage=None, interrupt_event=None, serial_tool_names=None, poll_steer=None):
         self.llm = llm; self.system_prompt = system_prompt; self.tool_defs = tool_defs or []; self.tool_dispatch = tool_dispatch
         self.max_turns = max_turns; self.on_token = on_token; self.on_phase_change = on_phase_change; self.on_envelope = on_envelope
         self.on_usage = on_usage
@@ -1429,7 +1429,7 @@ DEFAULT_SYSTEM_PROMPT = """你是通用智能体 Rivulet。你通过调用工具
 - 运行实验时：先用 write 写脚本，再用 cmd(shell, background=true) + >输出文件 启动，然后用 read 观察结果文件"""
 
 class Agent:
-    def __init__(self, llm_config=None, system_prompt="", memory_store=None, max_turns=30, name="", parent=None, extra_tools=None, on_token=None, on_envelope=None, llm_inner_config=None, tool_config=None, tool_defs=None, compact_ratio=0.8, approval_config=None, llm_outer_config=None, effects=None, approval=None, egress_guard=None):
+    def __init__(self, llm_config=None, system_prompt="", memory_store=None, max_turns=None, name="", parent=None, extra_tools=None, on_token=None, on_envelope=None, llm_inner_config=None, tool_config=None, tool_defs=None, compact_ratio=0.8, approval_config=None, llm_outer_config=None, effects=None, approval=None, egress_guard=None):
         self.id = str(uuid.uuid4())[:8]
         self.name = name or f"agent-{self.id}"
         self.parent = parent; self._max_turns = max_turns; self.on_token = on_token; self.on_envelope = on_envelope
@@ -1935,7 +1935,7 @@ class Agent:
                 if fmt: prompt += f"\n请以如下格式返回:\n{fmt}\n"
                 if schema_str:
                     prompt += f"\n你必须返回如下 JSON 格式（严格符合 schema）：\n{schema_str}\n"
-                child = Agent(llm_config=self.llm_config, system_prompt=prompt, memory_store=self.memory, max_turns=15, name=f"child-{self.name}", parent=self, llm_inner_config=self.llm_inner_config, effects=(self.effect_gate.effects if self.effect_gate is not None else None), approval=getattr(self.effect_gate, "approval", None), egress_guard=self.egress_guard)
+                child = Agent(llm_config=self.llm_config, system_prompt=prompt, memory_store=self.memory, max_turns=self._max_turns, name=f"child-{self.name}", parent=self, llm_inner_config=self.llm_inner_config, effects=(self.effect_gate.effects if self.effect_gate is not None else None), approval=getattr(self.effect_gate, "approval", None), egress_guard=self.egress_guard)
                 child.llm_mode = self.llm_mode
                 if model_override:
                     child.llm_inner_alias = model_override
@@ -2358,7 +2358,7 @@ class Agent:
             prompt += f"\n## 会话参考\n- 规划文件: {plan_path}\n- 历史文件: {history_path}"
         if task_context:
             prompt += f"\n\n## 审查重点\n{task_context}"
-        child = Agent(llm_config=self.llm_config, system_prompt=prompt, max_turns=10, name=f"auditor-{self.id}", llm_inner_config=self.llm_inner_config)
+        child = Agent(llm_config=self.llm_config, system_prompt=prompt, name=f"auditor-{self.id}", llm_inner_config=self.llm_inner_config)
         child.llm_mode = self.llm_mode
         child._init_llm()
         result = child.run("请审查当前工作成果，使用 read 工具读取相关文件后提供改进建议。", stream=False)
@@ -2501,7 +2501,7 @@ def _parallel_run_nodes(agent, nodes, results, edges):
         # 支持模型分层
         model = node.get("model", "")
         prompt = f"你是节点 [{nid}] 的执行者。\n{node.get('prompt','')}"
-        child = Agent(llm_config=agent.llm_config, system_prompt=prompt, memory_store=agent.memory, max_turns=10, name=f"node-{nid}", llm_inner_config=agent.llm_inner_config)
+        child = Agent(llm_config=agent.llm_config, system_prompt=prompt, memory_store=agent.memory, name=f"node-{nid}", llm_inner_config=agent.llm_inner_config)
         if model:
             try:
                 child.set_llm_mode("inner", model)

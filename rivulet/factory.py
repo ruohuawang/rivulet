@@ -61,7 +61,7 @@ def build_agent(cfg: dict | None = None, *, quiet: bool = False,
         try:
             agent = Agent(
                 llm_config=llm_cfg, memory_store=memory,
-                max_turns=max_turns if max_turns is not None else agent_cfg.get("max_turns", 30),
+                max_turns=max_turns if max_turns is not None else agent_cfg.get("max_turns"),
                 compact_ratio=agent_cfg.get("compact_ratio", 0.8),
                 on_token=None, llm_inner_config=llm_inner_cfg,
                 tool_config=tool_config, tool_defs=tool_defs,

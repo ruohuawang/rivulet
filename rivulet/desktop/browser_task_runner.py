@@ -1150,7 +1150,7 @@ class BrowserTaskRunner:
         agent=None,
         tool_registry: Optional[ToolRegistry] = None,
         system_prompt: str = DEFAULT_BROWSER_SYSTEM_PROMPT,
-        max_turns: int = 20,
+        max_turns: int | None = None,
         emit_lifecycle: bool = True,
         emit_queued: bool = True,
     ) -> dict:
@@ -1358,7 +1358,7 @@ class BrowserTaskService:
         command_timeout_s: float = 60.0,
         approval_timeout_s: float = 180.0,
         independent_timeout_s: float = 60.0,
-        max_turns: int = 20,
+        max_turns: int | None = None,
         close_session_on_finish: bool = True,
         auto_route: bool = True,
     ) -> None:
@@ -1376,7 +1376,7 @@ class BrowserTaskService:
         self.command_timeout_s = float(command_timeout_s)
         self.approval_timeout_s = float(approval_timeout_s)
         self.independent_timeout_s = float(independent_timeout_s)
-        self.max_turns = int(max_turns)
+        self.max_turns = None if max_turns is None else int(max_turns)
         self.close_session_on_finish = bool(close_session_on_finish)
         self.auto_route = bool(auto_route)
 

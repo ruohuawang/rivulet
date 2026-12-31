@@ -38,7 +38,7 @@ def adversarial_verify(agent, finding, num_skeptics=3, context=""):
             skeptic_prompt += f"\n\n背景: {context}"
         arg = {"task": f"审查并尝试推翻以下发现:\n{finding}", "context": skeptic_prompt, "output_format": "先列出反驳理由，最后单独一行写结论：FOUND_ISSUE（有问题）或 NO_ISSUE（无法推翻）"}
         try:
-            child = Agent(llm_config=agent.llm_config, system_prompt=skeptic_prompt, memory_store=agent.memory, max_turns=8, name=f"skeptic-{i}", llm_inner_config=agent.llm_inner_config)
+            child = Agent(llm_config=agent.llm_config, system_prompt=skeptic_prompt, memory_store=agent.memory, name=f"skeptic-{i}", llm_inner_config=agent.llm_inner_config)
             child.llm_mode = agent.llm_mode; child.llm_inner_alias = agent.llm_inner_alias; child._init_llm()
             r = child.run(arg["task"], stream=False)
             results.append(not r.failed and "FOUND_ISSUE" not in r.content and "推翻" not in r.content[:100])
@@ -227,7 +227,7 @@ def node_runner_main():
     cfg.api_key = os.environ.get("GPAGENT_API_KEY", cfg.api_key)
     cfg.model = os.environ.get("GPAGENT_MODEL", cfg.model)
     if task.get("model"): cfg.model = task["model"]
-    agent = Agent(llm_config=cfg, system_prompt=f"你是节点 [{nid}] 的执行者。\n\n{prompt}", max_turns=10, name=f"node-{nid}")
+    agent = Agent(llm_config=cfg, system_prompt=f"你是节点 [{nid}] 的执行者。\n\n{prompt}", name=f"node-{nid}")
     r = agent.run(inp, stream=False)
     if r.failed: print(json.dumps({"error":r.error})); sys.exit(1)
     print(r.content)
@@ -400,7 +400,6 @@ def _new_child(agent, system, name):
         llm_config=agent.llm_config,
         system_prompt=system,
         memory_store=getattr(agent, "memory", None),
-        max_turns=10,
         name=name,
         llm_inner_config=getattr(agent, "llm_inner_config", None),
     )

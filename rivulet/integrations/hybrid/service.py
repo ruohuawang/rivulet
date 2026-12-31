@@ -25,6 +25,7 @@ import uuid
 from typing import Any, Callable, Optional
 
 from rivulet.integrations.cua_schema import OBSERVATION_TTL_S
+from rivulet.vision.background_win32 import BackgroundError
 from rivulet.integrations.hybrid.authorization import (
     CORE_VERSION, HostAuthorization, controlled_state_dir, normalize_origin,
 )
@@ -439,14 +440,30 @@ class SharedCuaService:
             return self._receipt(status=status, code=exc.code, error=exc.message,
                                  reason_code=exc.code,
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except BackgroundError as exc:
+            code = exc.code if exc.code in ("TIMEOUT", "CANCELLED", "STALE_OBSERVATION",
+                                            "BLOCKED_POLICY", "NO_DESKTOP") else "WORKER_ERROR"
+            return self._receipt(status="CANCELLED" if code == "CANCELLED" else "FAILED",
+                                 code=code, error=str(exc),
+                                 reason_code="CANCELLED" if code == "CANCELLED" else "CAPABILITY_UNAVAILABLE",
+                                 details={"stage": "window_observation", "dispatched": exc.dispatched},
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except Exception as exc:
             return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 reason_code="CAPABILITY_UNAVAILABLE",
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
 
     def find(self, scope: HostScope, semantic_target: dict) -> UnifiedReceipt:
         obs = self.observe(scope, ObservationRequest(), target=semantic_target)
         if obs.status != "VERIFIED":
             return obs
+        if not (obs.observation or {}).get("uia_complete", False):
+            return self._receipt(
+                status="UNKNOWN", code="STALE_OBSERVATION", route=obs.route,
+                reason="The accessibility tree is incomplete; target uniqueness is unknown.",
+                reason_code="UIA_INCOMPLETE", mode=obs.mode,
+                capability=obs.capability, token=obs.token, frame=obs.frame,
+                details={"matches": None, "ambiguous": True}, elapsed_ms=obs.elapsed_ms)
         elements = (obs.observation or {}).get("ui_elements") or []
         keys = {"automation_id": ("automation_id",), "name": ("name",),
                 "control_type": ("control_type", "role"), "role": ("role",)}

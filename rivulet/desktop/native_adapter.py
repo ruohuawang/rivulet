@@ -402,9 +402,14 @@ class NativeAdapter:
                 "error": f"Unsupported skill operation: {op}"}
 
 
-def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity=None) -> list[str]:
+def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity=None,
+                              preview_enabled=None) -> list[str]:
     """Register DSH-equivalent CUA tools in the native ToolRegistry."""
+    import time
+    last_preview = 0.0
+
     def dispatch(name, args):
+        nonlocal last_preview
         action = name in ("cua_action", "cua_batch")
         count = len((args or {}).get("steps") or []) if name == "cua_batch" else int(action)
         if on_activity:
@@ -422,10 +427,20 @@ def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity
                         if r.get("status") == "VERIFIED" and r.get("action_id")]
             route = next((r.get("route") for r in reversed(receipts) if r.get("route")),
                          result.get("route", ""))
+            image = ""
+            if (preview_enabled and preview_enabled() and result.get("status") == "VERIFIED"
+                    and name in ("cua_window_select", "cua_observe", "cua_action", "cua_batch", "cua_verify")
+                    and time.monotonic() - last_preview >= 1.0):
+                last_preview = time.monotonic()
+                try:
+                    image = adapter.service.preview_window(adapter.scope)
+                except Exception:
+                    # A preview failure must never change an action receipt.
+                    image = ""
             on_activity({"kind": "result", "tool": name,
                          "status": result.get("status", ""),
                          "route": route, "count": count,
-                         "verified_ids": verified})
+                         "verified_ids": verified, "image": image})
         return __import__("json").dumps(result, ensure_ascii=False)
 
     for name, spec in NATIVE_TOOL_DEFS.items():

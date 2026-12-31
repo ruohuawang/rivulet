@@ -38,7 +38,7 @@ def test_computer_result_schema_upgrade(tmp_path):
         db.execute("PRAGMA user_version=7")
     store = ChatStore(path)
     with store._read() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert db.execute("PRAGMA user_version").fetchone()[0] == ChatStore.SCHEMA_VERSION
         assert db.execute("SELECT count(*) FROM chat_computer_results").fetchone()[0] == 0
 
 

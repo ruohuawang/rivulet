@@ -1,11 +1,15 @@
 """Collapsible chat monitor for live, scoped execution activity."""
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
+import base64
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QCheckBox, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class ExecutionMonitor(QFrame):
     pauseRequested = Signal(bool)
     takeoverRequested = Signal()
+    previewRequested = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -27,6 +31,16 @@ class ExecutionMonitor(QFrame):
         body.setContentsMargins(4, 8, 4, 0)
         self.status = QLabel("待命", self.body)
         self.status.setObjectName("MonitorStatus")
+        self.preview = QLabel("授权窗口预览\n尚无画面", self.body)
+        self.preview.setObjectName("MonitorPreview")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setFixedHeight(104)
+        self.preview.setWordWrap(True)
+        self.preview_opt = QCheckBox("显示窗口画面", self.body)
+        self.preview_opt.setToolTip("启用后，在原生操作期间读取已授权窗口并在本机显示。")
+        self.preview_opt.toggled.connect(self._toggle_preview)
+        body.addWidget(self.preview)
+        body.addWidget(self.preview_opt)
         self.route = QLabel("当前路由  —", self.body)
         self.counts = QLabel("", self.body)
         for label in (self.status, self.route, self.counts):
@@ -52,6 +66,12 @@ class ExecutionMonitor(QFrame):
         self.expanded = not self.expanded
         self._layout_panel()
 
+    def _toggle_preview(self, enabled):
+        if not enabled:
+            self.preview.clear()
+            self.preview.setText("授权窗口预览\n尚无画面")
+        self.previewRequested.emit(enabled)
+
     def set_active(self, active):
         self.paused = False
         self.has_scope = False
@@ -59,6 +79,11 @@ class ExecutionMonitor(QFrame):
         self._verified_ids.clear()
         self.status.setText("运行中" if active else "待命")
         self.route.setText("当前路由  —")
+        self.preview.clear()
+        self.preview.setText("授权窗口预览\n尚无画面")
+        if not active:
+            self.preview_opt.setChecked(False)
+        self.preview_opt.setEnabled(active)
         self._refresh()
 
     def _refresh(self):
@@ -69,6 +94,8 @@ class ExecutionMonitor(QFrame):
 
     def set_paused(self, paused):
         self.paused = paused
+        if paused:
+            self.preview_opt.setChecked(False)
         self.status.setText("已暂停" if paused else "运行中")
         self._refresh()
 
@@ -85,6 +112,16 @@ class ExecutionMonitor(QFrame):
             self.verified = len(self._verified_ids)
         if event.get("route"):
             self.route.setText("当前路由  " + str(event["route"]))
+        if event.get("image") and self.preview_opt.isChecked():
+            try:
+                image = QPixmap()
+                if image.loadFromData(base64.b64decode(event["image"], validate=True)):
+                    self.preview.setPixmap(image.scaled(
+                        max(1, self.preview.width()), self.preview.height(),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation))
+            except (ValueError, TypeError):
+                pass
         if not self.paused:
             self.status.setText("执行中" if action else "观察中")
         self._refresh()

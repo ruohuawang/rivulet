@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import json
+import sqlite3
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal, QEvent, QTimer
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
@@ -20,6 +22,8 @@ from rivulet.desktop.orb import BrandOrbWidget, FluidOrbWidget
 from rivulet.desktop.theme import METRICS, palette
 from rivulet.desktop.windows.message_view import MessageView
 from rivulet.desktop.windows.execution_monitor import ExecutionMonitor
+from rivulet.desktop.windows.activity_card import ActivityCard, activity_record
+from rivulet.desktop.windows.workspace_navigation import WorkspaceNavigation
 from rivulet.desktop.windows.surface_dialogs import confirm, get_text, choose
 from rivulet.desktop.windows.usage_details import show_usage_details, usage_button_text
 from rivulet.desktop.widgets.popup_menu import SurfaceMenu
@@ -177,6 +181,7 @@ class ChatWindow(QWidget):
     taskWorkbenchRequested = Signal()
     settingsRequested = Signal()
     quickInputRequested = Signal()
+    automationRequested = Signal()
 
     def __init__(self, store: ChatStore, *, theme: str = "dark", service: ChatService | None = None,
                  parent=None):
@@ -190,6 +195,7 @@ class ChatWindow(QWidget):
         self._busy_request_id = ""
         self._stream_text = ""
         self._stream_label = None
+        self._activity_logs = {}
         self._rendering = False
         self._view_cache: dict[str, list[QWidget]] = {}
         self._cache_order: list[str] = []
@@ -277,14 +283,9 @@ class ChatWindow(QWidget):
         new.setObjectName("ChatNew")
         new.clicked.connect(self._new_conversation)
         side.addWidget(new)
-        tasks = QPushButton("任务工作台", sidebar)
-        tasks.setObjectName("ChatTasks")
-        tasks.clicked.connect(self.taskWorkbenchRequested.emit)
-        side.addWidget(tasks)
-        teach = QPushButton("Teach 技能库", sidebar)
-        teach.setObjectName("ChatTasks")
-        teach.clicked.connect(self._open_teach)
-        side.addWidget(teach)
+        self._workspace_nav = WorkspaceNavigation("chat", sidebar, theme=self._theme)
+        self._workspace_nav.requested.connect(self._navigate_workspace)
+        side.addWidget(self._workspace_nav)
         section = QLabel("项目")
         section.setObjectName("ChatSection")
         side.addWidget(section)
@@ -489,6 +490,8 @@ class ChatWindow(QWidget):
         self._monitor = ExecutionMonitor(self)
         self._monitor.pauseRequested.connect(self._control_monitor)
         self._monitor.takeoverRequested.connect(self._takeover_monitor)
+        self._monitor.previewRequested.connect(
+            lambda enabled: self.service.set_cua_preview(self._busy_request_id, enabled))
         root.addWidget(self._monitor)
         self._monitor_compact = False
 
@@ -506,8 +509,23 @@ class ChatWindow(QWidget):
 
     def _open_teach(self, _checked=False):
         from rivulet.desktop.windows.teach_dialog import TeachDialog
-        TeachDialog(self, theme=self._theme,
-                    composition=getattr(self.service, "cua_composition", None)).exec()
+        dialog = TeachDialog(self, theme=self._theme, workspace_navigation=True,
+                             composition=getattr(self.service, "cua_composition", None))
+        destinations = []
+        dialog.workspaceRequested.connect(destinations.append)
+        dialog.exec()
+        if destinations:
+            self._navigate_workspace(destinations[-1])
+
+    def _navigate_workspace(self, destination):
+        if destination == "tasks":
+            self.taskWorkbenchRequested.emit()
+        elif destination == "teach":
+            self._open_teach()
+        elif destination == "automation":
+            self.automationRequested.emit()
+        elif destination == "knowledge":
+            self._open_capabilities(tab=1)
 
     def eventFilter(self, obj, event):
         if obj is self._input and event.type() == QEvent.Type.InputMethod:
@@ -623,6 +641,8 @@ class ChatWindow(QWidget):
 
     def set_theme(self, theme: str):
         self._theme = theme
+        if hasattr(self, "_workspace_nav"):
+            self._workspace_nav.set_theme(theme)
         c = palette(theme)
         m = METRICS
         if hasattr(self, "_brand_orb"):
@@ -657,6 +677,8 @@ class ChatWindow(QWidget):
             QFrame#ChatMonitor QPushButton:disabled {{ color: {c['muted']}; background: transparent; }}
             QFrame#ChatMonitor QPushButton:focus {{ border-color: {ring}; }}
             QLabel#MonitorStatus {{ color: {c['accent']}; font-weight: 600; padding: 5px 0; }}
+            QLabel#MonitorPreview {{ background: {c['surface']}; color: {c['muted']};
+                border: 1px solid {deco}; border-radius: 9px; }}
             QLabel#ChatBrand {{ color: {c['text']}; font-size: 20px; font-weight: 600; padding-left: 0; }}
             QLabel#ChatTitle {{ font-size: 24px; font-weight: 600; }}
             QLabel#ChatEyebrow {{ color: {c['muted']}; font-size: 12px; font-weight: 500; }}
@@ -673,6 +695,11 @@ class ChatWindow(QWidget):
             QPushButton#ChatTasks {{ color: {c['text']}; background: {c['surface']}; border-color: {deco}; border-radius: 10px; font-size: 13px; padding: 4px 10px; }}
             QPushButton#ChatTasks:hover {{ background: {c['surface_hover']}; border-color: {control}; }}
             QPushButton#ChatQuiet:focus, QPushButton#ChatTasks:focus {{ border-color: {ring}; }}
+            QPushButton#WorkspaceNav {{ text-align: left; padding: 6px 10px;
+                border: 1px solid transparent; border-radius: 9px; background: transparent;
+                color: {c['text']}; }}
+            QPushButton#WorkspaceNav[selected="true"] {{ background: {c['accent_soft']}; font-weight: 600; }}
+            QPushButton#WorkspaceNav:hover {{ background: {c['surface_hover']}; }}
             QToolButton[messageAction="true"] {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
             QToolButton[messageAction="true"]:hover {{ background: {c['surface_hover']}; border-color: {deco}; }}
             QToolButton[messageAction="true"]:focus {{ border-color: {ring}; }}
@@ -732,7 +759,8 @@ class ChatWindow(QWidget):
             QScrollBar::handle:vertical {{ background: {deco}; border-radius: 4px; min-height: 24px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
             QScrollArea {{ background: transparent; }}
-            QFrame#UserBubble, QFrame#AssistantBubble {{ background: {c['surface']}; border: 1px solid {deco}; border-radius: 14px; }}
+            QFrame#UserBubble {{ background: {c['accent_soft']}; border: none; border-radius: 14px; }}
+            QFrame#AssistantBubble {{ background: transparent; border: none; border-radius: 14px; }}
             QLabel#BubbleHeading {{ color: {c['accent']}; font-size: 12px; font-weight: 700; background: transparent; }}
         """)
         self._update_selector_layout()
@@ -916,6 +944,19 @@ class ChatWindow(QWidget):
                 versions = [request for request in requests if request["user_message_id"] == user["id"]]
                 chosen = next((request for request in versions
                                if request["status"] == "completed" and request["selected"]), None)
+                activity_request = chosen or (versions[-1] if versions else None)
+                if activity_request and activity_request["id"] not in self._activity_logs:
+                    try:
+                        saved = json.loads(activity_request.get("activity_json") or "[]")
+                        if isinstance(saved, list):
+                            self._activity_logs[activity_request["id"]] = [
+                                activity_record(e) for e in saved[-200:] if isinstance(e, dict)]
+                            if not saved:
+                                self._activity_logs.pop(activity_request["id"], None)
+                    except (ValueError, TypeError):
+                        pass
+                if activity_request and activity_request["id"] in self._activity_logs:
+                    self._append_activity_card(activity_request["id"])
                 if chosen:
                     answer = by_id.get(chosen["assistant_message_id"])
                     if answer:
@@ -1000,12 +1041,17 @@ class ChatWindow(QWidget):
         bubble.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
         bubble.setObjectName("UserBubble" if role == "user" else "AssistantBubble")
         available = max(160, self._scroll.viewport().width() - 24)
-        bubble.setFixedWidth(min(METRICS.reading_w, available))
+        bubble.setFixedWidth(self._message_width(content, available, role == "user"))
         body = QVBoxLayout(bubble)
         body.setContentsMargins(16, 12, 16, 12)
-        heading = QLabel("你" if role == "user" else "Rivulet")
-        heading.setObjectName("BubbleHeading")
-        body.addWidget(heading)
+        if role != "user":
+            heading_row = QHBoxLayout()
+            heading_row.addWidget(BrandOrbWidget(size=24, theme=self._theme, parent=bubble))
+            heading = QLabel("Rivulet")
+            heading.setObjectName("BubbleHeading")
+            heading_row.addWidget(heading)
+            heading_row.addStretch(1)
+            body.addLayout(heading_row)
         if role == "user":
             label = MessageView(content, streaming=True, parent=bubble)
         else:
@@ -1060,6 +1106,43 @@ class ChatWindow(QWidget):
             QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
         return label
 
+    def _message_width(self, content, available, user=False):
+        maximum = min(METRICS.reading_w, available)
+        if not user:
+            return maximum
+        metrics = self.fontMetrics()
+        longest = max((metrics.horizontalAdvance(line) for line in content.splitlines()), default=0)
+        return min(maximum, max(110, min(int(available * .78), longest + 40)))
+
+    def _append_activity_card(self, rid, index=None):
+        card = ActivityCard(rid, self._theme, self._message_host)
+        card.setFixedWidth(min(METRICS.reading_w, max(160, self._scroll.viewport().width() - 24)))
+        for event in self._activity_logs.get(rid, []):
+            card.apply_event(event)
+        if index is None:
+            self._messages.addWidget(card, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            self._messages.insertWidget(index, card, 0, Qt.AlignmentFlag.AlignLeft)
+        return card
+
+    def _record_activity(self, rid, cid, event):
+        record = activity_record(event)
+        if rid not in self._activity_logs:
+            self._activity_logs[rid] = []
+            if len(self._activity_logs) > 50:
+                self._activity_logs.pop(next(iter(self._activity_logs)))
+        self._activity_logs[rid].append(record)
+        if len(self._activity_logs[rid]) > 200:
+            self._activity_logs[rid].pop(0)
+        if cid != self._conversation_id:
+            return
+        for index in range(self._messages.count()):
+            card = self._messages.itemAt(index).widget()
+            if isinstance(card, ActivityCard) and card.request_id == rid:
+                card.apply_event(record)
+                return
+        self._append_activity_card(rid, max(0, self._messages.count() - 1))
+
     def _schedule_bubble_fit(self):
         if not getattr(self, "_bubble_fit_pending", False):
             self._bubble_fit_pending = True
@@ -1076,8 +1159,11 @@ class ChatWindow(QWidget):
                 continue
             user = row.findChild(QFrame, "UserBubble")
             assistant = row.findChild(QFrame, "AssistantBubble")
+            if isinstance(row, ActivityCard):
+                row.setFixedWidth(min(METRICS.reading_w, available))
             if user is not None:
-                user.setFixedWidth(min(METRICS.reading_w, available))
+                view = user.findChild(MessageView)
+                user.setFixedWidth(self._message_width(view.source if view else "", available, True))
             if assistant is not None:
                 assistant.setFixedWidth(min(METRICS.reading_w, available))
 
@@ -1110,9 +1196,11 @@ class ChatWindow(QWidget):
         if self._conversation_id and self._model.currentData() and self._conversation_id != self._busy_id:
             self.store.set_model(self._conversation_id, self._model.currentData())
 
-    def _open_capabilities(self, _checked=False):
+    def _open_capabilities(self, _checked=False, *, tab=None):
         from rivulet.desktop.windows.capabilities import CapabilitiesDialog
         dialog = CapabilitiesDialog(self.store, self._project_id, self, theme=self._theme)
+        if tab is not None:
+            dialog.tabs.setCurrentIndex(tab)
         dialog.exec()
 
     def _manage_models(self):
@@ -1362,6 +1450,7 @@ class ChatWindow(QWidget):
             status = event.get("status", "正在执行…")
             if isinstance(status, dict):
                 self._monitor.activity(status)
+                self._record_activity(rid, cid, status)
                 return
             if cid == self._conversation_id:
                 self._status.setText(status)
@@ -1380,6 +1469,12 @@ class ChatWindow(QWidget):
                     QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
             return
         if kind in ("finished", "failed", "cancelled"):
+            if rid in self._activity_logs:
+                self._activity_logs[rid].append({"kind": "finish", "status": kind})
+                try:
+                    self.store.save_activity(rid, self._activity_logs[rid])
+                except sqlite3.Error:
+                    pass
             self._monitor.set_active(False)
             self._monitor.show()
             self._evict_view_cache(cid)

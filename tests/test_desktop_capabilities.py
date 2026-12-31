@@ -84,7 +84,7 @@ def test_new_chat_menu_and_capabilities(app, tmp_path, monkeypatch):
     assert seen == [True]
     dialog = CapabilitiesDialog(store, "default", window)
     tabs = dialog.findChild(QTabWidget)
-    assert [tabs.tabText(i) for i in range(tabs.count())] == ["记忆", "知识库", "技能", "项目约定"]
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["记忆", "知识库", "技能", "电脑控制", "项目约定"]
     assert window._capabilities_button.text() == "能力"
     assert not window._capabilities_button.icon().isNull()
     dialog.close()

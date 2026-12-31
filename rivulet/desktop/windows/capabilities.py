@@ -265,7 +265,7 @@ class CapabilitiesDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(14)
-        tabs = QTabWidget(self)
+        self.tabs = tabs = QTabWidget(self)
         tabs.addTab(RecordPage("memory"), "记忆")
         tabs.addTab(RecordPage("knowledge"), "知识库")
         self.skills = QListWidget()

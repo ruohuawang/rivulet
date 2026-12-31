@@ -7,15 +7,19 @@ import threading
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal, Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QObject, Signal, Qt, QTimer, QSize
+from PySide6.QtGui import QPixmap, QIcon
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QVBoxLayout,
+    QSlider, QScrollArea, QFrame, QListView, QListWidgetItem,
     QWidget,
 )
 
 from rivulet.integrations import dsh_teach as teach
+from rivulet.desktop.orb import BrandOrbWidget
+from rivulet.desktop.windows.skill_step_editor import SkillStepEditor
+from rivulet.desktop.windows.workspace_navigation import WorkspaceNavigation
 
 
 class _Completion(QObject):
@@ -25,10 +29,12 @@ class _Completion(QObject):
 class TeachDialog(QDialog):
     """Explicit recording, evidence review, draft editing and live skill validation."""
 
-    def __init__(self, parent=None, *, theme="light", composition=None):
+    workspaceRequested = Signal(str)
+
+    def __init__(self, parent=None, *, theme="light", composition=None, workspace_navigation=False):
         super().__init__(parent)
         self.setWindowTitle("Rivulet Teach")
-        self.resize(950, 710)
+        self.resize(1120 if workspace_navigation else 950, 760 if workspace_navigation else 710)
         self._composition = composition
         self._recording = False
         self._paused = False
@@ -43,7 +49,25 @@ class TeachDialog(QDialog):
         self.setStyleSheet(_capabilities_style(theme))
         self._completion = _Completion(self)
         self._completion.finished.connect(self._finished)
-        layout = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
+        if workspace_navigation:
+            rail = QFrame(self)
+            rail.setObjectName("Panel")
+            rail.setFixedWidth(172)
+            rail_layout = QVBoxLayout(rail)
+            brand = QHBoxLayout()
+            brand.addWidget(BrandOrbWidget(size=26, theme=theme, parent=rail))
+            brand.addWidget(QLabel("Rivulet"))
+            brand.addStretch(1)
+            rail_layout.addLayout(brand)
+            self.workspace_nav = WorkspaceNavigation("teach", rail, theme=theme)
+            self.workspace_nav.requested.connect(self._navigate)
+            rail_layout.addWidget(self.workspace_nav)
+            rail_layout.addStretch(1)
+            outer.addWidget(rail)
+        content = QWidget(self)
+        layout = QVBoxLayout(content)
+        outer.addWidget(content, 1)
         title = QLabel("示范学习")
         title.setObjectName("Title")
         layout.addWidget(title)
@@ -82,15 +106,51 @@ class TeachDialog(QDialog):
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(160)
         review_layout.addWidget(self.preview, 2)
+        playback = QHBoxLayout()
+        self.previous_frame = QPushButton("上一帧")
+        self.play_frames = QPushButton("播放关键帧")
+        self.next_frame = QPushButton("下一帧")
+        self.frame_time = QLabel("00:00")
+        self.frame_slider = QSlider(Qt.Orientation.Horizontal)
+        self.frame_slider.setRange(0, 0)
+        self.frame_slider.valueChanged.connect(lambda i: self.timeline.setCurrentRow(i))
+        self.previous_frame.clicked.connect(lambda: self.timeline.setCurrentRow(
+            max(0, self.timeline.currentRow() - 1)))
+        self.next_frame.clicked.connect(lambda: self.timeline.setCurrentRow(
+            min(self.timeline.count() - 1, self.timeline.currentRow() + 1)))
+        self._play_timer = QTimer(self)
+        self._play_timer.setSingleShot(True)
+        self._play_timer.timeout.connect(self._advance_frame)
+        self.finished.connect(self._play_timer.stop)
+        self.play_frames.clicked.connect(self._toggle_playback)
+        for button in (self.previous_frame, self.play_frames, self.next_frame):
+            playback.addWidget(button)
+        playback.addWidget(self.frame_time)
+        review_layout.addLayout(playback)
+        review_layout.addWidget(self.frame_slider)
         self.timeline = QListWidget(review)
+        self.timeline.setViewMode(QListView.ViewMode.IconMode)
+        self.timeline.setFlow(QListView.Flow.LeftToRight)
+        self.timeline.setWrapping(False)
+        self.timeline.setMovement(QListView.Movement.Static)
+        self.timeline.setIconSize(QSize(68, 40))
+        self.timeline.setGridSize(QSize(82, 68))
+        self.timeline.setFixedHeight(88)
+        self.timeline.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.timeline.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.timeline.setAccessibleName("示范关键帧时间轴")
         self.timeline.currentRowChanged.connect(self.show_frame)
         review_layout.addWidget(self.timeline, 1)
         split.addWidget(review)
         right = QWidget()
         right_layout = QVBoxLayout(right)
-        right_layout.addWidget(QLabel("技能草稿（可编辑 JSON，视频步骤需补充语义目标与动作）"))
+        right_layout.addWidget(QLabel("编辑技能"))
         self.editor = QPlainTextEdit()
-        right_layout.addWidget(self.editor, 2)
+        self.step_editor = SkillStepEditor(self.editor)
+        scroll = QScrollArea(right)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.step_editor)
+        right_layout.addWidget(scroll, 1)
         split.addWidget(right)
         split.setSizes([440, 420])
         layout.addWidget(split, 1)
@@ -120,6 +180,41 @@ class TeachDialog(QDialog):
         self._update_buttons()
         from rivulet.desktop.windows.window_chrome import install_chrome
         install_chrome(self, "dialog", theme)
+
+    def _navigate(self, destination):
+        if destination == "teach":
+            return
+        if self._recording or self._busy:
+            self.status.setText("请先结束录制或等待当前操作完成。")
+            return
+        self._play_timer.stop()
+        self.workspaceRequested.emit(destination)
+        self.accept()
+
+    def _toggle_playback(self):
+        if self._play_timer.isActive():
+            self._play_timer.stop()
+            self.play_frames.setText("播放关键帧")
+        elif self.timeline.count() > 1:
+            if self.timeline.currentRow() >= self.timeline.count() - 1:
+                self.timeline.setCurrentRow(0)
+            self.play_frames.setText("暂停播放")
+            self._schedule_frame()
+
+    def _schedule_frame(self):
+        frames = (self._trajectory or {}).get("frames" if (self._trajectory or {}).get("source") == "video"
+                                             else "observed_events") or []
+        index = self.timeline.currentRow()
+        if index < 0 or index + 1 >= len(frames):
+            self.play_frames.setText("播放关键帧")
+            return
+        delay = max(100, int((float(frames[index + 1].get("ts", 0))
+                              - float(frames[index].get("ts", 0))) * 1000))
+        self._play_timer.start(min(delay, 60000))
+
+    def _advance_frame(self):
+        self.timeline.setCurrentRow(self.timeline.currentRow() + 1)
+        self._schedule_frame()
 
     def _update_buttons(self):
         self.windows.setEnabled(not self._recording and not self._busy)
@@ -216,18 +311,25 @@ class TeachDialog(QDialog):
             self._update_buttons()
 
     def _show_trajectory(self, trajectory):
+        self._play_timer.stop()
+        self.play_frames.setText("播放关键帧")
         self._trajectory = trajectory
         self._interpretation = None
         self.timeline.clear()
         self.editor.clear()
         self._draft = None
-        if trajectory.get("source") == "video":
-            for frame in trajectory.get("frames", []):
-                self.timeline.addItem(f"{frame.get('ts', 0):.2f}s · 视频关键帧")
-        else:
-            for event in trajectory.get("observed_events", []):
-                self.timeline.addItem(f"{event.get('action', 'observe')} · {event.get('ts', 0):.2f}s")
+        frames = trajectory.get("frames" if trajectory.get("source") == "video" else "observed_events") or []
+        for index, frame in enumerate(frames):
+            label = f"{index + 1:02d} · {frame.get('ts', 0):.1f}s"
+            item = QListWidgetItem(label)
+            item.setToolTip(f"{frame.get('action', '视频关键帧')} · {frame.get('ts', 0):.2f}s")
+            if index < 60:
+                pixmap = self._frame_pixmap(frame)
+                if not pixmap.isNull():
+                    item.setIcon(QIcon(pixmap))
+            self.timeline.addItem(item)
         if self.timeline.count():
+            self.frame_slider.setRange(0, self.timeline.count() - 1)
             self.timeline.setCurrentRow(0)
         self._update_buttons()
 
@@ -237,20 +339,32 @@ class TeachDialog(QDialog):
         frames = (self._trajectory.get("frames") if self._trajectory.get("source") == "video"
                   else self._trajectory.get("observed_events")) or []
         frame = frames[index] if index < len(frames) else {}
+        self.frame_slider.blockSignals(True)
+        self.frame_slider.setValue(index)
+        self.frame_slider.blockSignals(False)
+        seconds = max(0, int(float(frame.get("ts") or 0)))
+        self.frame_time.setText(f"{seconds // 60:02d}:{seconds % 60:02d}")
+        pixmap = self._frame_pixmap(frame)
+        if not pixmap.isNull():
+            self.preview.setPixmap(pixmap.scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                                  Qt.TransformationMode.SmoothTransformation))
+            return
+        self.preview.clear()
+        self.preview.setText("此步骤没有可用的安全截图")
+
+    @staticmethod
+    def _frame_pixmap(frame):
         evidence = frame.get("evidence") or []
         image = (frame.get("image") or frame.get("after_frame")
                  or next((e.get("image") for e in evidence
                           if isinstance(e, dict) and e.get("image")), None))
         pixmap = QPixmap()
         try:
-            if image and pixmap.loadFromData(base64.b64decode(image)):
-                self.preview.setPixmap(pixmap.scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                                      Qt.TransformationMode.SmoothTransformation))
-                return
+            if image:
+                pixmap.loadFromData(base64.b64decode(image, validate=True))
         except (ValueError, TypeError):
             pass
-        self.preview.clear()
-        self.preview.setText("此步骤没有可用的安全截图")
+        return pixmap
 
     def _background(self, work):
         if self._busy:

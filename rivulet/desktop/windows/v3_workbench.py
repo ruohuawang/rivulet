@@ -9,16 +9,18 @@
 from __future__ import annotations
 
 from html import escape
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
-    QSplitter, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
+    QTabBar, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
+    QSplitter, QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QToolButton, QMenu, QMessageBox,
 )
 
 from rivulet.desktop.theme import METRICS, palette, panel_gradient
 from rivulet.desktop.orb import BrandOrbWidget
+from rivulet.desktop.windows.workspace_navigation import WorkspaceNavigation
 
 PAGES = ("收件箱", "长期任务", "审批", "运行记录", "工作流", "记忆", "设置")
 
@@ -33,6 +35,7 @@ class V3Workbench(QWidget):
     browserLaunchRequested = Signal()
     canvasInstallRequested = Signal()
     canvasUrlInstallRequested = Signal()
+    workspaceRequested = Signal(str)
 
     def __init__(self, *, theme: str = "dark", canvas_available: bool = False, parent=None):
         super().__init__(parent)
@@ -42,6 +45,7 @@ class V3Workbench(QWidget):
         self.setObjectName("V3Workbench")
         self._tasks: Dict[str, dict] = {}
         self._runs: list = []
+        self._events: list = []
         self._approvals: Dict[str, dict] = {}
         self.setWindowTitle("Rivulet 长期任务")
         self.resize(METRICS.workbench_w, METRICS.workbench_h)
@@ -54,6 +58,8 @@ class V3Workbench(QWidget):
         self._c = palette(theme)
         if hasattr(self, "_brand_orb"):
             self._brand_orb.set_theme(theme)
+        if hasattr(self, "_workspace_nav"):
+            self._workspace_nav.set_theme(theme)
         c = self._c
         self.setStyleSheet(f"""
             QWidget#V3Workbench {{ background: {panel_gradient(theme, 0)}; color: {c['text']}; }}
@@ -74,6 +80,13 @@ class V3Workbench(QWidget):
             lst = getattr(self, lst_name, None)
             if lst is not None:
                 lst.setStyleSheet(self._list_qss)
+        if hasattr(self, "_task_list"):
+            self._task_list.setStyleSheet(f"""
+                QListWidget {{ background: transparent; border: none; }}
+                QListWidget::item {{ background: {c['surface_secondary']}; color: {c['text']};
+                    padding: 12px; margin: 4px 3px; border-radius: 10px; }}
+                QListWidget::item:selected {{ background: {c['accent_soft']}; color: {c['text']}; }}
+            """)
         self.update()
 
     def _build(self) -> None:
@@ -83,7 +96,7 @@ class V3Workbench(QWidget):
 
         nav = QFrame(self)
         nav.setObjectName("Panel")
-        nav.setFixedWidth(METRICS.workbench_nav_w)
+        nav.setFixedWidth(210)
         nl = QVBoxLayout(nav)
         nl.setContentsMargins(12, 16, 12, 16)
         brand_row = QHBoxLayout()
@@ -95,6 +108,12 @@ class V3Workbench(QWidget):
         brand_row.addWidget(brand, 1)
         nl.addLayout(brand_row)
         nl.addSpacing(8)
+        self._workspace_nav = WorkspaceNavigation("tasks", nav, theme=self._theme)
+        self._workspace_nav.requested.connect(self._navigate_workspace)
+        nl.addWidget(self._workspace_nav)
+        section = QLabel("工作台视图", nav)
+        section.setObjectName("Muted")
+        nl.addWidget(section)
         self._list_qss = (
             "QListWidget { background: transparent; border: none; }"
             "QListWidget::item { padding: 8px; border-radius: 8px; }"
@@ -125,7 +144,17 @@ class V3Workbench(QWidget):
         self._stack.addWidget(self._page_settings)   # 6
         self._stack.setCurrentIndex(1)
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
+        self._nav.currentRowChanged.connect(
+            lambda row: self._workspace_nav.set_current("automation" if row == 4 else "tasks"))
         root.addWidget(self._stack, 1)
+
+    def _navigate_workspace(self, destination):
+        if destination == "tasks":
+            self._nav.setCurrentRow(1)
+        elif destination == "automation":
+            self._nav.setCurrentRow(4)
+        else:
+            self.workspaceRequested.emit(destination)
 
     def _make_tasks_page(self) -> QWidget:
         w = QWidget(self)
@@ -144,18 +173,27 @@ class V3Workbench(QWidget):
         self._btn_install_canvas.clicked.connect(self.canvasInstallRequested.emit)
         self._btn_canvas_url.clicked.connect(self.canvasUrlInstallRequested.emit)
         top.addWidget(title, 1)
-        top.addWidget(self._btn_canvas)
-        top.addWidget(self._btn_browser)
-        top.addWidget(self._btn_install_canvas)
-        top.addWidget(self._btn_canvas_url)
+        more = QToolButton(w)
+        more.setText("画布选项")
+        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(more)
+        for button in (self._btn_canvas, self._btn_browser, self._btn_install_canvas, self._btn_canvas_url):
+            menu.addAction(button.text(), button.click)
+        more.setMenu(menu)
+        top.addWidget(more)
+        new = QPushButton("＋ 新建任务", w)
+        new.setObjectName("Primary")
+        new.clicked.connect(self._create_task)
+        top.addWidget(new)
         l.addLayout(top)
         self._status = QLabel("等待任务…")
         self._status.setObjectName("Muted")
         l.addWidget(self._status)
-        self._filter = QComboBox(w)
+        self._filter = QTabBar(w)
+        self._filter.setExpanding(False)
         for label in ("全部", "运行中", "等待", "已完成", "已暂停", "失败或取消"):
-            self._filter.addItem(label)
-        self._filter.currentIndexChanged.connect(lambda _: self._render_tasks())
+            self._filter.addTab(label)
+        self._filter.currentChanged.connect(lambda _: self._render_tasks())
         l.addWidget(self._filter)
         split = QSplitter(Qt.Orientation.Horizontal, w)
         self._task_list = QListWidget(split)
@@ -245,9 +283,13 @@ class V3Workbench(QWidget):
     def set_state(self, *, tasks: Optional[list] = None, approvals: Optional[list] = None,
                   inbox: Optional[list] = None, runs: Optional[list] = None,
                   workflows: Optional[list] = None, memory: Optional[list] = None,
+                  events: Optional[list] = None,
                   canvas_available: Optional[bool] = None) -> None:
         if canvas_available is not None:
             self.set_canvas_available(canvas_available)
+        events_changed = events is not None and list(events) != self._events
+        if events is not None:
+            self._events = list(events)
         runs_changed = runs is not None and list(runs) != self._runs
         if runs is not None:
             self._runs = list(runs)
@@ -256,9 +298,9 @@ class V3Workbench(QWidget):
             if updated != self._tasks:
                 self._tasks = updated
                 self._render_tasks()
-            elif runs_changed:
+            elif runs_changed or events_changed:
                 self._on_select_task(self._task_list.currentItem(), None)
-        elif runs_changed:
+        elif runs_changed or events_changed:
             self._on_select_task(self._task_list.currentItem(), None)
         if approvals is not None:
             self._approvals = {str(a.get("request_id") or ""): a for a in approvals}
@@ -268,7 +310,15 @@ class V3Workbench(QWidget):
         if runs is not None:
             self._update_simple(self._page_runs, "所选任务运行记录", len(runs))
         if workflows is not None:
-            self._update_simple(self._page_workflows, "工作流", len(workflows))
+            if getattr(self, "_workflows", None) != workflows:
+                self._workflows = list(workflows)
+                self._update_simple(self._page_workflows, "工作流", len(workflows))
+                if not hasattr(self, "_workflow_list"):
+                    self._workflow_list = QListWidget(self._page_workflows)
+                    self._page_workflows.layout().insertWidget(3, self._workflow_list, 1)
+                self._workflow_list.clear()
+                for workflow in workflows:
+                    self._workflow_list.addItem(str(workflow.get("name") or workflow.get("id") or "—"))
         if memory is not None:
             self._update_simple(self._page_memory, "记忆（不赋权）", len(memory))
 
@@ -331,10 +381,13 @@ class V3Workbench(QWidget):
         def safe(value):
             return escape(str(value or "—"))
         runs = [r for r in self._runs if r.get("task_id") == tid]
-        timeline = "".join(
-            f"<p>●　{safe(r.get('started_at') or r.get('created_at'))}　"
-            f"{safe(self._state_label(r.get('state', '')))}<br>"
-            f"{safe(r.get('outcome') or r.get('id'))}</p>" for r in runs)
+        events = [e for e in self._events if e.get("task_id") == tid]
+        timeline = "".join(self._event_html(e) for e in events)
+        if not timeline:
+            timeline = "".join(
+                f"<p>●　{safe(r.get('started_at') or r.get('created_at'))}　"
+                f"{safe(self._state_label(r.get('state', '')))}<br>"
+                f"{safe(r.get('outcome') or r.get('id'))}</p>" for r in runs)
         self._detail_text.setHtml(
             f"<h2>{safe(t.get('goal') or tid)}</h2>"
             f"<p>{safe(self._state_label(state))}</p>"
@@ -345,6 +398,26 @@ class V3Workbench(QWidget):
         self._btn_pause.setEnabled(not terminal)
         self._btn_cancel.setEnabled(not terminal)
         self._btn_resume.setEnabled(state in ("PAUSED", "WAITING_APPROVAL", "WAITING_EVENT"))
+
+    @staticmethod
+    def _event_html(event):
+        kind = str(event.get("type") or "")
+        labels = {"task.created": "任务已创建", "checkpoint.saved": "检查点已保存",
+                  "run.created": "运行已创建", "tool.started": "工具开始",
+                  "tool.completed": "工具完成", "artifact.created": "产物已记录"}
+        if kind.startswith(("task.state.", "run.state.")):
+            label = ("任务" if kind.startswith("task") else "运行") + " · " + V3Workbench._state_label(
+                kind.rsplit(".", 1)[-1].upper())
+        else:
+            label = labels.get(kind, kind)
+        try:
+            stamp = datetime.fromtimestamp(float(event["timestamp"])).strftime("%H:%M:%S")
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            stamp = "—"
+        payload = event.get("payload") or {}
+        summary = payload.get("summary") or payload.get("tool") or ""
+        detail = f"<br>{escape(str(summary)[:180])}" if summary else ""
+        return f"<p>●　{escape(stamp)}　{escape(str(label))}{detail}</p>"
 
     @staticmethod
     def _state_label(state):
@@ -365,10 +438,33 @@ class V3Workbench(QWidget):
             "expected_version": t.get("version"), "payload": {},
         })
 
+    def _create_task(self):
+        from rivulet.desktop.windows.surface_dialogs import get_text
+        import uuid
+        goal, accepted = get_text(self, "新建任务", "描述任务目标")
+        if accepted and goal.strip():
+            self.commandRequested.emit({
+                "client_id": "qt-workbench", "command_id": uuid.uuid4().hex,
+                "type": "task.create", "target_id": "", "expected_version": None,
+                "payload": {"goal": goal.strip()},
+            })
+
     def _on_evidence(self) -> None:
         tid = self._selected_task_id()
         if tid:
-            self._detail_text.append("证据引用：以 ArtifactRef 为准（任务 " + tid + "）")
+            refs = []
+            for event in self._events:
+                if event.get("task_id") != tid:
+                    continue
+                payload = event.get("payload") or {}
+                for key in ("artifact_id", "artifact_ref", "artifact_refs"):
+                    if payload.get(key):
+                        refs.append(f"{event.get('event_id', '')}  ·  {key}  ·  {payload[key]}")
+            message = QMessageBox(self)
+            message.setWindowTitle("任务证据")
+            message.setTextFormat(Qt.TextFormat.PlainText)
+            message.setText("\n".join(refs) if refs else "所选任务的近期事件中没有可显示的产物引用。")
+            message.exec()
 
     def _on_open_canvas(self) -> None:
         tid = self._selected_task_id()

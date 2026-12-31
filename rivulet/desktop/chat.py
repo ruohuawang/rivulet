@@ -66,7 +66,7 @@ class _CommitRejected(RuntimeError):
 
 
 class ChatStore:
-    SCHEMA_VERSION = 8
+    SCHEMA_VERSION = 9
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -145,6 +145,11 @@ class ChatStore:
                     request_id TEXT PRIMARY KEY REFERENCES chat_requests(id) ON DELETE CASCADE,
                     status TEXT NOT NULL, reason TEXT NOT NULL, updated REAL NOT NULL)""")
                 db.execute("PRAGMA user_version=8")
+            if int(db.execute("PRAGMA user_version").fetchone()[0]) == 8:
+                columns = {r[1] for r in db.execute("PRAGMA table_info(chat_requests)")}
+                if "activity_json" not in columns:
+                    db.execute("ALTER TABLE chat_requests ADD COLUMN activity_json TEXT")
+                db.execute("PRAGMA user_version=9")
             db.execute("INSERT OR IGNORE INTO projects VALUES ('default','默认项目',?)", (time.time(),))
             db.execute("""CREATE TABLE IF NOT EXISTS project_directories (
                 project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -362,6 +367,14 @@ class ChatStore:
                 VALUES (?,?,?,?) ON CONFLICT(request_id) DO UPDATE SET
                 status=excluded.status,reason=excluded.reason,updated=excluded.updated""",
                 (rid, status, reason, time.time()))
+
+    def save_activity(self, rid: str, events: list[dict]):
+        """Save bounded display receipts with their request, excluding images and arguments."""
+        safe = [{key: str(event.get(key) or "")[:120] for key in ("kind", "tool", "status", "route")}
+                for event in events[-200:] if isinstance(event, dict)]
+        with self._write() as db:
+            db.execute("UPDATE chat_requests SET activity_json=? WHERE id=?",
+                       (json.dumps(safe, ensure_ascii=False), rid))
 
     def last_user_message_id(self, cid: str) -> int | None:
         with self._read() as db:
@@ -643,6 +656,7 @@ class ChatRun:
     detach: threading.Event = field(default_factory=threading.Event)
     computer_active: bool = False
     cua_scope: object = None
+    preview_enabled: threading.Event = field(default_factory=threading.Event)
 
 
 class _ComputerDetached(RuntimeError):
@@ -755,6 +769,15 @@ class ChatService:
                         else adapter.service.pause(run.cua_scope))
             except Exception as exc:
                 return {"error": str(exc)}
+
+    def set_cua_preview(self, request_id: str, enabled: bool) -> None:
+        with self._lock:
+            run = self._active
+            if run and run.id == request_id:
+                if enabled:
+                    run.preview_enabled.set()
+                else:
+                    run.preview_enabled.clear()
 
     def _client(self, model_id: str):
         if self.client_factory is not None:
@@ -940,7 +963,8 @@ class ChatService:
                             if run.progress:
                                 run.progress(activity)
                         core_tools = set(register_native_cua_tools(
-                            registry, scoped, on_activity=report_cua))
+                            registry, scoped, on_activity=report_cua,
+                            preview_enabled=run.preview_enabled.is_set))
                         service = getattr(scoped, "service", None)
                         if service is not None and hasattr(service, "bind_cancel"):
                             service.bind_cancel(scoped.scope, run.cancel.is_set)

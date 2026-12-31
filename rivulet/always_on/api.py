@@ -262,6 +262,11 @@ class V3API:
         if path.startswith("/v3/tasks/") and path.endswith("/runs"):
             tid = _safe_id(path.split("/")[3])
             return 200, self._paginate(self.store.list_runs(tid, limit=200), query)
+        if path.startswith("/v3/tasks/") and path.endswith("/events"):
+            tid = _safe_id(path.split("/")[3])
+            journal = getattr(self.store, "journal", None)
+            events = journal.read_recent(tid, limit=100) if journal is not None else []
+            return 200, {"items": [event.to_dict() for event in events]}
         if path == "/v3/intents":
             return 200, self._paginate(self.store.list_intents(), query)
         if path == "/v3/timers":

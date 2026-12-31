@@ -348,6 +348,23 @@ class SharedCuaService:
             fresh_observation=True)
 
     # ── desktop capabilities ───────────────────────────────────────
+    def preview_window(self, scope: HostScope) -> str:
+        """Read an authorized window for an opt-in local UI preview.
+
+        This does not publish an observation or replace the action token.
+        """
+        import base64
+        if self._scope_cancelled(scope) or self.provider is None:
+            return ""
+        window = self._fresh_window(scope)
+        if not self.authorization_for(scope).is_authorized(window):
+            return ""
+        observed = self.provider.observe(
+            window, max_edge=800, quality=65, include_uia=False, mode="full",
+            region=None, cancelled=lambda: self._scope_cancelled(scope))
+        frame = getattr(observed, "frame", None)
+        return base64.b64encode(frame.jpeg).decode("ascii") if frame else ""
+
     def select(self, scope: HostScope, hwnd: Any) -> UnifiedReceipt:
         started = time.monotonic()
         if self._scope_cancelled(scope):

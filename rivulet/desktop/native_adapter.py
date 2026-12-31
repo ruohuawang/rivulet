@@ -25,6 +25,7 @@ __all__ = ["NativeAdapter", "TOOL_TO_CORE", "NATIVE_TOOL_DEFS", "register_native
 
 # Explicit tool -> Core method mapping for the delivery documentation.
 TOOL_TO_CORE: dict[str, str] = {
+    "cua_windows": "BackgroundDesktop.list_windows",
     "cua_window_select": "SharedCuaService.select",
     "cua_observe": "SharedCuaService.observe",
     "cua_find": "SharedCuaService.find",
@@ -36,7 +37,7 @@ TOOL_TO_CORE: dict[str, str] = {
     "cua_resume": "SharedCuaService.resume",
     "cua_cancel": "SharedCuaService.cancel",
     "cua_route": "SharedCuaService.route_info",
-    "cua_browser": "BrowserAdapter.authorize_instance/target/observe/dispatch/verify",
+    "cua_browser": "SharedCuaService.browser_open/browser_observe/browser_find/browser_action/browser_verify/browser_release",
     "cua_teach_start": "TeachService.start",
     "cua_teach_pause": "TeachService.pause",
     "cua_teach_resume": "TeachService.resume",
@@ -45,6 +46,7 @@ TOOL_TO_CORE: dict[str, str] = {
     "cua_teach_import_video": "TeachService.import_video",
     "cua_teach_get_frames": "TeachService.get_frames",
     "cua_teach_annotate": "TeachService.annotate",
+    "cua_teach_interpret": "TeachService.interpret_trajectory",
     "cua_teach_extract": "TeachService.extract",
     "cua_teach_edit": "TeachService.edit",
     "cua_teach_register": "TeachService.register",
@@ -64,6 +66,8 @@ TOOL_TO_CORE: dict[str, str] = {
 
 _OBJ = {"type": "object", "additionalProperties": True}
 NATIVE_TOOL_DEFS: dict[str, dict] = {
+    "cua_windows": {"description": "列出当前可操作的顶层窗口（标题与进程信息），不读取窗口内容。",
+                    "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
     "cua_window_select": {"description": "选择并授权一个桌面窗口（原生入口，与 DSH rivulet_cua_window 语义一致）。",
                           "parameters": {"type": "object", "properties": {"hwnd": {"type": "integer"}},
                                          "required": ["hwnd"], "additionalProperties": False}},
@@ -97,7 +101,7 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_resume": {"description": "重新确认窗口身份与授权后恢复。", "parameters": _OBJ},
     "cua_cancel": {"description": "取消当前任务并停止后续派发。", "parameters": _OBJ},
     "cua_route": {"description": "查看当前能力、路由与 reason code，不派发输入。", "parameters": _OBJ},
-    "cua_browser": {"description": "显式授权单一浏览器实例/tab/origin 并执行 DOM 目标/观察/派发/核验。",
+    "cua_browser": {"description": "显式授权单一浏览器实例/tab/origin，并通过共享服务执行 open/observe/find/action/verify/release（action 字段选择操作）。",
                     "parameters": _OBJ},
     "cua_teach_start": {"description": "开始授权窗口的示范录制。", "parameters": _OBJ},
     "cua_teach_pause": {"description": "暂停录制。", "parameters": _OBJ},
@@ -107,6 +111,7 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_teach_import_video": {"description": "导入用户选择的本地示范视频。", "parameters": _OBJ},
     "cua_teach_get_frames": {"description": "按时间顺序获取关键帧组。", "parameters": _OBJ},
     "cua_teach_annotate": {"description": "人工标注视频推断步骤。", "parameters": _OBJ},
+    "cua_teach_interpret": {"description": "经用户确认后分批把视频关键帧交给已配置模型理解，返回待复核草稿步骤（不编造控件 ID、输入文本或坐标）。", "parameters": _OBJ},
     "cua_teach_extract": {"description": "从轨迹提取参数化技能草稿。", "parameters": _OBJ},
     "cua_teach_edit": {"description": "编辑技能草稿。", "parameters": _OBJ},
     "cua_teach_register": {"description": "人工确认后注册已验证技能。", "parameters": _OBJ},
@@ -135,30 +140,28 @@ class NativeAdapter:
                  model_capabilities: Optional[dict] = None,
                  consent: Optional[Callable[[dict, str], bool]] = None,
                  lease: Optional[DesktopLease] = None,
-                 state_dir: Optional[Any] = None):
+                 state_dir: Optional[Any] = None,
+                 composition: Any = None):
         self.scope = HostScope(host="native", conversation_id=str(conversation_id or ""),
                                run_id=str(run_id or task_id or ""))
         self.model_capabilities = dict(model_capabilities or {})
         self._cancel_check = cancel or (lambda: False)
         self.paused = threading.Event()
-        self.service = service or self._build_service(consent=consent, lease=lease,
-                                                     state_dir=state_dir)
+        self._composition = composition
+        if service is None:
+            from rivulet.desktop.native_composition import get_native_composition
+            root = state_dir or controlled_state_dir()
+            comp = get_native_composition(consent=consent, lease=lease, state_dir=root)
+            self._composition = composition or comp
+            self.service = comp.service
+        else:
+            self.service = service
 
     @staticmethod
     def _build_service(*, consent, lease, state_dir) -> SharedCuaService:
-        from rivulet.integrations.hybrid.authorization import controlled_state_dir
-        from rivulet.vision.background import BackgroundDesktop
+        from rivulet.desktop.native_composition import get_native_composition
         root = state_dir or controlled_state_dir()
-        provider = BackgroundDesktop(persistent_helper=True)
-        authorization = HostAuthorization(
-            HostScope(host="native"), state_dir=root,
-            consent=consent or request_desktop_consent,
-            lease=lease or DesktopLease(root / "native_lease.json"),
-        )
-        return SharedCuaService(provider=provider, authorization=authorization,
-                                lease=lease or DesktopLease(root / "native_lease.json"),
-                                consent=consent or request_desktop_consent,
-                                state_dir=root)
+        return get_native_composition(consent=consent, lease=lease, state_dir=root).service
 
     def with_scope(self, *, conversation_id: Optional[str] = None,
                    task_id: Optional[str] = None,
@@ -174,7 +177,17 @@ class NativeAdapter:
             run_id=run_id if run_id is not None else self.scope.run_id,
             cancel=cancel or self._cancel_check,
             model_capabilities={**self.model_capabilities, **(model_capabilities or {})},
+            composition=self._composition,
         )
+
+    def _control_scopes(self) -> list[HostScope]:
+        """A task-scoped adapter controls only its own scope; the host-level
+        adapter (no run_id) controls every active native task scope."""
+        if self._composition is not None and not self.scope.run_id:
+            scopes = self._composition.active_scopes()
+            if scopes:
+                return scopes
+        return [self.scope]
 
     def _receipt(self, receipt: UnifiedReceipt) -> dict:
         out = receipt.to_dict()
@@ -190,6 +203,13 @@ class NativeAdapter:
             if self._cancel_check():
                 return self._receipt(UnifiedReceipt(status="CANCELLED", code="CANCELLED",
                                                     reason_code="CANCELLED"))
+            if tool_name == "cua_windows":
+                windows = []
+                if core.provider is not None and hasattr(core.provider, "list_windows"):
+                    windows = list(core.provider.list_windows() or [])
+                return {"status": "VERIFIED", "code": "OK", "route": "uia",
+                        "host": "native", "core_version": CORE_VERSION,
+                        "windows": windows, "scope": self.scope.to_dict()}
             if tool_name == "cua_window_select":
                 return self._receipt(core.select(self.scope, params.get("hwnd")))
             if tool_name == "cua_observe":
@@ -215,11 +235,28 @@ class NativeAdapter:
                     self.scope, timeout_s=params.get("timeout_s", 5.0),
                     threshold=params.get("threshold", 0.01), region=params.get("region")))
             if tool_name == "cua_pause":
-                return core.pause()
+                scopes = self._control_scopes()
+                out = {scope.key: core.pause(scope) for scope in scopes}
+                return out[scopes[0].key] if len(scopes) == 1 else {"paused": out}
             if tool_name == "cua_resume":
-                return core.resume(self.scope)
+                scopes = self._control_scopes()
+                out = {}
+                for scope in scopes:
+                    try:
+                        out[scope.key] = core.resume(scope)
+                    except CoreError as exc:
+                        out[scope.key] = {"status": "BLOCKED", "code": exc.code,
+                                          "error": exc.message}
+                return out[scopes[0].key] if len(scopes) == 1 else {"resumed": out}
             if tool_name == "cua_cancel":
-                return core.cancel(reason=params.get("reason") or "user_cancel")
+                reason = params.get("reason") or "user_cancel"
+                scopes = self._control_scopes()
+                for scope in scopes:
+                    core.cancel(reason=reason, scope=scope)
+                if len(scopes) > 1:
+                    return {"cancelled": True, "reason": reason,
+                            "scopes": [s.to_dict() for s in scopes]}
+                return core.cancel(reason=reason, scope=scopes[0])
             if tool_name == "cua_route":
                 return core.route_info(target=params.get("semantic_target") or params.get("target"),
                                        scope=self.scope)
@@ -239,36 +276,58 @@ class NativeAdapter:
                     "host": "native", "scope": self.scope.to_dict()}
 
     def _browser(self, params: dict) -> dict:
-        adapter = self.service.browser
-        op = str(params.get("action") or "observe")
-        if not adapter.available:
-            return adapter.unsupported()
-        if op == "authorize":
-            return adapter.authorize_instance(
-                self.scope, instance_id=str(params.get("instance_id") or ""),
-                tab_id=str(params.get("tab_id") or ""),
-                origin=str(params.get("origin") or ""),
-                url=str(params.get("url") or ""),
-                cdp_endpoint=str(params.get("cdp_endpoint") or ""),
-                allowed_origins=tuple(params.get("allowed_origins") or ()))
-        if op == "target":
-            return {"target": adapter.target(self.scope, str(params.get("selector") or "")).to_dict()}
-        if op == "observe":
-            return {"observation": adapter.observe(self.scope, ObservationRequest(
-                include_image=params.get("include_image") is True))}
-        if op == "dispatch":
-            return {"result": adapter.dispatch(self.scope, str(params.get("action") or "click"),
-                                               params.get("target") or params.get("selector") or "",
-                                               params.get("params") or {})}
-        if op == "verify":
-            return {"result": adapter.verify(self.scope, params.get("expectation") or {})}
-        tool_map = {"navigate": "navigate", "click": "click", "fill": "fill", "scroll": "scroll"}
-        if op in tool_map:
-            selector = str(params.get("selector") or params.get("url") or "")
-            return {"result": adapter.dispatch(self.scope, tool_map[op], selector, params),
-                    "route": "dom", "backend": "shared_cua_core"}
-        return {"status": "NOT_EXECUTED", "code": "INVALID_PARAMETERS",
-                "error": f"Unsupported browser op: {op}"}
+        """Route all browser ops through the shared service state machine."""
+        core = self.service
+        op = str(params.get("action") or params.get("op") or "observe")
+        try:
+            if op in ("guidance", "capabilities", "route"):
+                return {"status": "VERIFIED", "code": "OK", "route": "dom",
+                        "host": "native",
+                        "details": {"guidance": core.browser.guidance(),
+                                    "capabilities": core.capability_summary()}}
+            if op in ("open", "authorize"):
+                launch = params.get("launch")
+                if op == "authorize" and not isinstance(launch, bool):
+                    launch = bool(params.get("session_id") or params.get("cdp_endpoint"))
+                return self._receipt(core.browser_open(
+                    self.scope, url=str(params.get("url") or ""),
+                    origin=str(params.get("origin") or ""),
+                    engine=str(params.get("engine") or "firefox"),
+                    instance_id=str(params.get("instance_id") or ""),
+                    tab_id=str(params.get("tab_id") or ""),
+                    cdp_endpoint=str(params.get("cdp_endpoint") or ""),
+                    allowed_origins=tuple(params.get("allowed_origins") or ()),
+                    session_id=str(params.get("session_id") or ""),
+                    launch=launch if isinstance(launch, bool) else None,
+                    goal=str(params.get("goal") or "")))
+            if op == "observe":
+                return self._receipt(core.browser_observe(self.scope, ObservationRequest(
+                    mode=str(params.get("mode") or "semantic"),
+                    include_image=params.get("include_image") is True)))
+            if op in ("find", "target"):
+                target = params.get("target") or params.get("semantic_target") or {}
+                if not target and params.get("selector"):
+                    target = {"selector": str(params.get("selector"))}
+                return self._receipt(core.browser_find(self.scope, dict(target)))
+            if op in ("dispatch", "navigate", "click", "fill", "scroll", "set_value",
+                      "right_click", "double_click", "invoke"):
+                payload = dict(params)
+                if op != "dispatch":
+                    payload["action"] = op
+                return self._receipt(core.browser_action(self.scope, payload))
+            if op == "verify":
+                return self._receipt(core.browser_verify(
+                    self.scope, params.get("expectation") or {},
+                    previous_action_id=str(params.get("previous_action_id") or ""),
+                    verifier=str(params.get("verifier") or "internal_observation")))
+            if op in ("release", "close"):
+                return {"status": "VERIFIED", "code": "OK", "route": "dom",
+                        "host": "native", "details": core.browser_release(self.scope)}
+            return {"status": "NOT_EXECUTED", "code": "INVALID_PARAMETERS",
+                    "error": f"Unsupported browser op: {op}", "host": "native"}
+        except CoreError as exc:
+            return {"status": "BLOCKED", "code": exc.code, "error": exc.message,
+                    "reason_code": exc.code, "details": exc.details, "host": "native"}
 
     def _teach(self, op: str, params: dict) -> dict:
         teach = self.service.teach
@@ -289,6 +348,11 @@ class NativeAdapter:
                 allow_model_transfer=params.get("allow_model_transfer") is True),
             "annotate": lambda: teach.annotate(
                 params.get("trajectory") or {}, params.get("annotations") or [], scope=self.scope),
+            "interpret": lambda: {"interpretation": teach.interpret_trajectory(
+                params.get("trajectory") or {}, scope=self.scope,
+                goal=params.get("goal", ""),
+                allow_model_transfer=params.get("allow_model_transfer") is True,
+                cancel=self._cancel_check)},
             "extract": lambda: teach.extract(
                 params.get("trajectory") or {}, skill_id=params.get("skill_id", ""),
                 goal=params.get("goal", ""), parameters=params.get("parameters"),
@@ -324,7 +388,7 @@ class NativeAdapter:
             return mapping[op]()
         if op in ("run", "pause", "resume", "cancel"):
             if op == "cancel":
-                self.service.cancel(reason="skill_cancel")
+                self.service.cancel(reason="skill_cancel", scope=self.scope)
                 return {"status": "CANCELLED"}
             return self.service.executor.run(
                 skill_id, scope=self.scope, parameters=params.get("parameters"),

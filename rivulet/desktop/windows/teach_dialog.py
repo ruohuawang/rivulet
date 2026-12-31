@@ -25,14 +25,16 @@ class _Completion(QObject):
 class TeachDialog(QDialog):
     """Explicit recording, evidence review, draft editing and live skill validation."""
 
-    def __init__(self, parent=None, *, theme="light"):
+    def __init__(self, parent=None, *, theme="light", composition=None):
         super().__init__(parent)
         self.setWindowTitle("Rivulet Teach")
         self.resize(950, 710)
+        self._composition = composition
         self._recording = False
         self._paused = False
         self._trajectory = None
         self._draft = None
+        self._interpretation = None
         self._busy = False
         self._cancel = None
         self._buttons = {}
@@ -89,7 +91,8 @@ class TeachDialog(QDialog):
         self.skill_id = QLineEdit()
         self.skill_id.setPlaceholderText("技能 ID，例如 export_csv")
         draft_row.addWidget(self.skill_id, 1)
-        for label, callback in (("标注视频步骤", self.annotate), ("设置步骤验证", self.set_expectation),
+        for label, callback in (("AI 理解视频", self.interpret_video),
+                                ("标注视频步骤", self.annotate), ("设置步骤验证", self.set_expectation),
                                 ("生成草稿", self.make_draft), ("保存草稿", self.save_draft),
                                 ("试运行并验证", self.trial), ("技能版本", self.versions)):
             button = QPushButton(label)
@@ -117,13 +120,28 @@ class TeachDialog(QDialog):
         self._buttons["开始录制"].setEnabled(not self._recording and not self._busy)
         for name in ("暂停 / 继续", "结束录制", "放弃录制"):
             self._buttons[name].setEnabled(self._recording)
-        for name in ("导入视频", "打开历史", "标注视频步骤", "设置步骤验证",
+        for name in ("AI 理解视频", "导入视频", "打开历史", "标注视频步骤", "设置步骤验证",
                      "生成草稿", "保存草稿", "试运行并验证", "技能版本"):
             self._buttons[name].setEnabled(not self._recording and not self._busy)
+        is_video = bool(self._trajectory) and self._trajectory.get("source") == "video"
+        self._buttons["AI 理解视频"].setEnabled(
+            not self._recording and not self._busy and is_video)
         self._buttons["标注视频步骤"].setEnabled(
-            not self._recording and not self._busy and bool(self._trajectory)
-            and self._trajectory.get("source") == "video")
+            not self._recording and not self._busy and is_video)
         self.cancel_button.setEnabled(self._busy and self._cancel is not None)
+
+    # ── shared Teach backend (single composition root, versioned skill library) ──
+    def _composition_obj(self):
+        if self._composition is None:
+            from rivulet.desktop.native_composition import get_native_composition
+            self._composition = get_native_composition()
+        return self._composition
+
+    def _teach_service(self):
+        return self._composition_obj().teach
+
+    def _registry(self):
+        return self._composition_obj().service.registry
 
     def _error(self, exc):
         self.status.setText(str(exc))
@@ -192,6 +210,7 @@ class TeachDialog(QDialog):
 
     def _show_trajectory(self, trajectory):
         self._trajectory = trajectory
+        self._interpretation = None
         self.timeline.clear()
         self.editor.clear()
         self._draft = None
@@ -243,9 +262,48 @@ class TeachDialog(QDialog):
             self._error(error)
         elif isinstance(result, tuple) and result[0] == "video":
             self._show_trajectory(teach.build_video_trajectory(result[1]))
-            self.status.setText("视频已导入。关键帧中的动作需要人工标注和验证。")
+            self.status.setText("视频已导入。可点击「AI 理解视频」生成待复核步骤，或手工标注并验证。")
+        elif isinstance(result, tuple) and result[0] == "interpreted":
+            self._apply_interpretation(result[1])
         else:
             self.status.setText("试运行结果 " + json.dumps(result, ensure_ascii=False, default=str)[:1200])
+
+    def _apply_interpretation(self, result):
+        result = result if isinstance(result, dict) else {}
+        self._interpretation = result
+        annotations = list(result.get("annotations") or [])
+        if annotations and self._trajectory is not None:
+            kept = [a for a in (self._trajectory.get("annotations") or [])
+                    if not (isinstance(a, dict) and a.get("inferred"))]
+            self._trajectory["annotations"] = kept + annotations
+        status = str(result.get("status") or "")
+        if status == "INTERPRETED_DRAFT" and annotations:
+            self.status.setText(
+                f"模型按时间批次推断了 {len(annotations)} 步（{result.get('batches', 0)} 批），"
+                "全部标记为 needs_review，未包含任何真实控件 ID、输入文本或坐标；"
+                "请检查并补充语义目标、参数与验证条件后生成草稿。")
+        else:
+            reason = str(result.get("reason") or "模型未能给出可用步骤")
+            self.status.setText(f"未生成模型步骤：{reason}。可继续使用「标注视频步骤」手工标注。")
+
+    def interpret_video(self):
+        """Model-assisted video understanding (explicit per-call transfer consent)."""
+        if self._recording or self._busy:
+            return
+        if not self._trajectory or self._trajectory.get("source") != "video":
+            self._error("请先导入视频或打开视频录制历史。")
+            return
+        question = QMessageBox.question(
+            self, "AI 理解视频",
+            "将按时间顺序把所需关键帧分批发送给你配置的模型进行结构化理解，仅在本次确认后传输。继续？")
+        if question != QMessageBox.StandardButton.Yes:
+            return
+        goal = self.goal.text().strip()
+        trajectory = dict(self._trajectory)
+        scope = self._composition_obj().scope_for("native-teach", "teach-" + uuid.uuid4().hex)
+        self.status.setText("正在分批理解视频关键帧…")
+        self._background(lambda: ("interpreted", self._teach_service().interpret_trajectory(
+            trajectory, scope=scope, goal=goal, allow_model_transfer=True)))
 
     def import_video(self):
         if self._recording or self._busy:
@@ -372,22 +430,39 @@ class TeachDialog(QDialog):
             if not self._trajectory:
                 raise ValueError("请先录制、导入视频或打开历史。")
             skill_id = self.skill_id.text().strip()
-            self._draft = teach.extract_skill(self._trajectory, skill_id=skill_id,
-                                              goal=self.goal.text().strip(),
-                                              version=teach.next_version(skill_id))
+            registry = self._registry()
+            existing = [s for s in registry.list() if s.get("skill_id") == skill_id]
+            next_version = (max(int(s.get("revision") or 0) for s in existing) + 1
+                            if existing else 1)
+            self._draft = self._teach_service().extract(
+                self._trajectory, skill_id=skill_id,
+                goal=self.goal.text().strip(), version=next_version)
             self.editor.setPlainText(json.dumps(self._draft, ensure_ascii=False, indent=2))
-            self.status.setText("请检查步骤、语义目标和参数，修改后保存草稿。")
+            if self._trajectory.get("source") == "video":
+                self.status.setText(
+                    "视频推断步骤均标记 needs_review：请人工复核语义目标、参数和验证条件后再保存。")
+            else:
+                self.status.setText("请检查步骤、语义目标和参数，修改后保存草稿。")
         except Exception as exc:
             self._error(exc)
 
     def save_draft(self):
         try:
             draft = json.loads(self.editor.toPlainText())
-            if draft.get("status") != "draft":
-                raise ValueError("编辑内容必须为草稿状态。")
-            teach.save_skill(draft)
-            self._draft = draft
-            self.status.setText(f"草稿已保存 {draft['id']} v{draft['version']}。")
+            if draft.get("status") not in ("draft", "needs_review"):
+                raise ValueError("编辑内容必须为草稿或待复核状态。")
+            skill_id = str(draft.get("skill_id") or draft.get("id") or "")
+            revision = draft.get("revision", draft.get("version"))
+            expected = None
+            try:
+                existing = self._registry().get(skill_id, revision)
+                expected = int(existing.get("revision") or revision)
+            except Exception:
+                expected = None
+            self._draft = self._teach_service().edit(draft, expected_revision=expected)
+            self.status.setText(
+                f"草稿已保存 {self._draft.get('skill_id')} v{self._draft.get('revision')}"
+                "（共享版本化技能库）。")
         except Exception as exc:
             self._error(exc)
 
@@ -454,29 +529,36 @@ class TeachDialog(QDialog):
             self.status.setText("已请求取消，等待当前动作结束。")
 
     def versions(self):
-        skills = teach.list_skills()
+        registry = self._registry()
+        skills = registry.list()
         if not skills:
             self.status.setText("暂无技能版本。")
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("技能版本")
+        dialog.setWindowTitle("技能版本（共享技能库）")
         dialog.resize(500, 360)
         layout = QVBoxLayout(dialog)
         items = QListWidget()
         layout.addWidget(items)
         for skill in skills:
-            items.addItem(f"{skill['id']} v{skill['version']} · {skill['status']}")
+            items.addItem(f"{skill['skill_id']} v{skill['revision']} · {skill['status']}")
+        def _next_revision(skill_id):
+            revs = [int(s.get("revision") or 0) for s in registry.list()
+                    if s.get("skill_id") == skill_id]
+            return (max(revs) + 1) if revs else 1
         def load():
             if items.currentRow() < 0:
                 return
             item = skills[items.currentRow()]
             try:
-                draft = teach.load_skill(item["id"], item["version"])
+                draft = registry.get(item["skill_id"], item["revision"])
                 if draft["status"] != "draft":
-                    draft["version"] = teach.next_version(item["id"])
+                    nxt = _next_revision(item["skill_id"])
+                    draft["revision"] = nxt
+                    draft["version"] = nxt
                     draft["status"] = "draft"
                 self._draft = draft
-                self.skill_id.setText(draft["id"])
+                self.skill_id.setText(str(draft.get("skill_id") or draft.get("id") or ""))
                 self.editor.setPlainText(json.dumps(draft, ensure_ascii=False, indent=2))
                 dialog.accept()
             except Exception as exc:
@@ -486,7 +568,7 @@ class TeachDialog(QDialog):
                 return
             item = skills[items.currentRow()]
             try:
-                teach.set_status(item["id"], item["version"], "disabled")
+                registry.disable(item["skill_id"], revision=item["revision"])
                 dialog.accept()
                 self.status.setText("所选版本已禁用。")
             except Exception as exc:
@@ -496,9 +578,9 @@ class TeachDialog(QDialog):
                 return
             item = skills[items.currentRow()]
             try:
-                skill = teach.load_skill(item["id"], item["version"])
-                if skill.get("status") != "validated":
-                    raise ValueError("只能执行已验证的技能版本。")
+                skill = registry.get(item["skill_id"], item["revision"])
+                if skill.get("status") != "registered":
+                    raise ValueError("只能执行已注册的技能版本。")
                 dialog.accept()
                 self._run_skill(skill, self.windows.currentData())
             except Exception as exc:
@@ -508,8 +590,8 @@ class TeachDialog(QDialog):
                 return
             item = skills[items.currentRow()]
             try:
-                teach.register_validated_skill(item["id"], item["version"])
-                self.status.setText("已将验证版本注册到技能目录。")
+                registry.register(item["skill_id"], revision=item["revision"])
+                self.status.setText("已将版本注册到共享技能库。")
                 dialog.accept()
             except Exception as exc:
                 self._error(exc)

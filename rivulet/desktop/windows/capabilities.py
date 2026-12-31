@@ -405,10 +405,14 @@ class CapabilitiesDialog(QDialog):
 
     def _cua_show(self, result):
         import json
-        summary = {k: result.get(k) for k in ("status", "code", "route", "reason_code",
-                                              "mode", "capability", "error")
-                   if result.get(k) is not None}
-        self.cua_route.setPlainText(json.dumps(summary, ensure_ascii=False, indent=2))
+        summary = {k: result.get(k) for k in (
+            "status", "code", "route", "reason_code", "mode", "capability",
+            "lifecycle", "error", "core_version", "capabilities", "reason")
+            if result.get(k) is not None}
+        details = result.get("details")
+        if isinstance(details, dict) and details:
+            summary["details"] = details
+        self.cua_route.setPlainText(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
 
     def open_raw_history(self):
         from rivulet.raw_history import raw_history_dir
@@ -418,7 +422,8 @@ class CapabilitiesDialog(QDialog):
 
     def open_teach(self):
         from rivulet.desktop.windows.teach_dialog import TeachDialog
-        TeachDialog(self, theme=self.theme).exec()
+        composition = getattr(self.cua_adapter, "_composition", None)
+        TeachDialog(self, theme=self.theme, composition=composition).exec()
 
     def refresh(self):
         directory = self.store.project_directory(self.project_id)

@@ -1,6 +1,6 @@
 {
   "name": "rivulet-cua",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Rivulet Windows desktop assistant and /cua integration for DeepSeek Harness",
   "keywords": ["deepseek-harness", "dsh-plugin", "rivulet", "computer-use", "cua"],
   "homepage": "https://github.com/ruohuawang/rivulet/tree/main/plugins/rivulet-cua#readme",

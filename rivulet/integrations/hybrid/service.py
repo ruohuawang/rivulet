@@ -6,20 +6,30 @@ Teach or skill execution. Both translate their host-specific requests into
 
 The Core is Qt-free and DSH-free: UI, model calls and platform providers are
 injected by the host.
+
+1.5.4 lifecycle guarantees:
+  * every task scope owns its own ``HostAuthorization`` view, token, cancel
+    binding and native observation; no scope reads another scope's state;
+  * cancelling one task never disables other tasks;
+  * ``release_scope`` drops only resources owned by that exact scope;
+  * dispatched-but-unverified actions stay ``DISPATCHED_UNKNOWN`` and are
+    never replayed, while verified/undispatched receipts are closed.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 import uuid
 from typing import Any, Callable, Optional
 
 from rivulet.integrations.cua_schema import OBSERVATION_TTL_S
 from rivulet.integrations.hybrid.authorization import (
-    CORE_VERSION, HostAuthorization, controlled_state_dir,
+    CORE_VERSION, HostAuthorization, controlled_state_dir, normalize_origin,
 )
 from rivulet.integrations.hybrid.browser import BrowserAdapter
+from rivulet.integrations.hybrid.browser_session import BrowserSessionManager
 from rivulet.integrations.hybrid.contracts import (
     HostScope, ObservationRequest, UnifiedReceipt, CoreError, _strip_secrets,
 )
@@ -37,6 +47,37 @@ __all__ = ["SharedCuaService", "CORE_VERSION"]
 SEMANTIC_ACTIONS = frozenset(("invoke", "set_value", "expand", "toggle", "select"))
 VISUAL_ACTIONS = frozenset(("click", "right_click", "double_click", "move", "drag", "scroll"))
 _HISTORY_LIMIT = 200
+_TOKEN_HISTORY_LIMIT = 64
+
+
+class _ScopedAuthorizationHook:
+    """Router hook that always resolves the authorization of the active scope.
+
+    ``CapabilityRouter`` stores one authorization reference, but concurrent
+    native tasks each have an independent ``HostScope``. The service sets the
+    active scope per call in thread-local storage; this proxy forwards every
+    hook to that scope's own ``HostAuthorization`` instead of a shared mutable
+    ``scope`` attribute.
+    """
+
+    def __init__(self, service: "SharedCuaService"):
+        self._service = service
+
+    def _target(self) -> HostAuthorization:
+        auth = getattr(self._service._local, "authorization", None)
+        return auth if auth is not None else self._service.authorization
+
+    def is_authorized(self, window: dict) -> bool:
+        return self._target().is_authorized(window)
+
+    def bind_page(self, origin: Any, url: Any):
+        return self._target().bind_page(origin, url)
+
+    def require_cross_app(self) -> bool:
+        return self._target().require_cross_app()
+
+    def authorize_cross_app(self) -> bool:
+        return self._target().require_cross_app()
 
 
 class SharedCuaService:
@@ -48,6 +89,7 @@ class SharedCuaService:
                  observation: Optional[ObservationService] = None,
                  recovery: Optional[RecoveryController] = None,
                  browser: Optional[BrowserAdapter] = None,
+                 browser_manager: Optional[BrowserSessionManager] = None,
                  teach: Optional[TeachService] = None,
                  registry: Optional[SkillRegistry] = None,
                  lease: Any = None,
@@ -55,12 +97,19 @@ class SharedCuaService:
                  state_dir: Optional[Any] = None,
                  clock: Callable[[], float] = time.time,
                  cancel: Optional[Callable[[], bool]] = None,
-                 capabilities: Optional[dict[str, bool]] = None):
+                 capabilities: Optional[dict[str, bool]] = None,
+                 owns_provider: bool = False):
         self.state_dir = controlled_state_dir() if state_dir is None else state_dir
         self.clock = clock
         self._cancel_check = cancel or (lambda: False)
+        self._global_cancelled = False
+        self._scoped_cancel: dict[str, Callable[[], bool]] = {}
+        self._cancelled_scopes: set[str] = set()
+        self._local = threading.local()
+        self._lock = threading.RLock()
         self.provider = provider
         self.lease = lease
+        self._owns_provider = bool(owns_provider)
         self.consent = consent or (lambda _w, _p: False)
         self.capabilities = dict(capabilities or {
             "dom": browser is not None and browser.available,
@@ -71,16 +120,32 @@ class SharedCuaService:
         self.authorization = authorization or HostAuthorization(
             HostScope(), state_dir=self.state_dir, consent=self.consent,
             lease=lease, clock=clock)
+        self._authorizations: dict[str, HostAuthorization] = {
+            self._scope_key(self.authorization.scope): self.authorization,
+        }
         self.router = router or CapabilityRouter(
-            capabilities=self.capabilities, authorization=self.authorization,
-            cancel=self._cancel_check)
+            capabilities=self.capabilities,
+            authorization=_ScopedAuthorizationHook(self),
+            cancel=self._active_cancelled)
         self.recovery = recovery or RecoveryController(
             state_dir=self.state_dir, clock=clock)
         self._register_default_verifiers()
         self.observation = observation or ObservationService(
             provider=provider, clock=clock, metrics_sink=self._record_metrics)
-        self.browser = browser or BrowserAdapter(
-            authorization=self.authorization, clock=clock)
+        self.browser_manager = browser_manager
+        if browser is None:
+            if self.browser_manager is None:
+                self.browser_manager = BrowserSessionManager(
+                    state_dir=self.state_dir, clock=clock)
+            browser = BrowserAdapter(
+                authorization=self.authorization,
+                authorization_resolver=self.authorization_for,
+                manager=self.browser_manager, clock=clock)
+        else:
+            if self.browser_manager is None:
+                self.browser_manager = getattr(browser, "manager", None)
+        self.browser = browser
+        self.browser.authorization_resolver = self.authorization_for
         self.teach = teach or TeachService(
             base_dir=self.state_dir, consent=self.consent, clock=clock)
         self.registry = registry or SkillRegistry(base_dir=self.state_dir, clock=clock)
@@ -89,7 +154,52 @@ class SharedCuaService:
         self._windows: dict[str, dict] = {}
         self._observations: dict[str, dict] = {}
         self._native_obs: dict[str, Any] = {}
+        self._native_by_token: dict[str, Any] = {}
         self._metrics: list[dict] = []
+
+    # ── scope / authorization / cancellation plumbing ─────────────
+    def _scope_key(self, scope: HostScope) -> str:
+        return _strip_secrets(scope.key)
+
+    def authorization_for(self, scope: HostScope) -> HostAuthorization:
+        """Return the authorization view owned by exactly this scope."""
+        key = self._scope_key(scope)
+        with self._lock:
+            auth = self._authorizations.get(key)
+            if auth is None:
+                base = self.authorization
+                auth = HostAuthorization(
+                    scope, state_dir=self.state_dir, consent=base.consent,
+                    lease=base.lease, allowed_origins=base.allowed_origins,
+                    core_version=base.core_version, clock=base.clock)
+                self._authorizations[key] = auth
+            return auth
+
+    def bind_cancel(self, scope: HostScope, cancel: Optional[Callable[[], bool]]) -> None:
+        """Bind a task-owned cancel signal (e.g. the chat run's cancel event)."""
+        key = self._scope_key(scope)
+        with self._lock:
+            self._cancelled_scopes.discard(key)
+            if cancel is None:
+                self._scoped_cancel.pop(key, None)
+            else:
+                self._scoped_cancel[key] = cancel
+
+    def _scope_cancelled(self, scope: HostScope) -> bool:
+        key = self._scope_key(scope)
+        if self._global_cancelled or key in self._cancelled_scopes:
+            return True
+        fn = self._scoped_cancel.get(key)
+        try:
+            return bool(fn and fn())
+        except Exception:
+            return False
+
+    def _active_cancelled(self) -> bool:
+        scope = getattr(self._local, "scope", None)
+        if scope is not None:
+            return self._scope_cancelled(scope)
+        return self._cancel_check() or self._global_cancelled
 
     def _register_default_verifiers(self) -> None:
         registry = self.recovery.verifiers
@@ -127,31 +237,68 @@ class SharedCuaService:
             frame=frame, image=image, observation=observation,
             details=details or {}, elapsed_ms=elapsed_ms, metrics=metrics)
 
-    def _check_expectation(self, observation: Any, expectation: dict) -> Optional[bool]:
+    # ── native observation resolution for trusted verifiers ───────
+    def _native_for(self, observation: Any, scope: Optional[HostScope] = None) -> Any:
+        if observation is not None and not isinstance(observation, dict):
+            return observation
+        if scope is not None:
+            native = self._native_obs.get(self._scope_key(scope))
+            if native is not None:
+                return native
+        if isinstance(observation, dict):
+            token = str(observation.get("token") or "")
+            if token and token in self._native_by_token:
+                return self._native_by_token[token]
+        return None
+
+    def _remember_native(self, scope: HostScope, token: str, native: Any) -> None:
+        if native is None:
+            return
+        self._set_native_observation(scope, native)
+        if token:
+            self._native_by_token[token] = native
+            while len(self._native_by_token) > _TOKEN_HISTORY_LIMIT:
+                oldest = next(iter(self._native_by_token))
+                self._native_by_token.pop(oldest, None)
+
+    def _check_expectation(self, observation: Any, expectation: dict,
+                           scope: Optional[HostScope] = None) -> Optional[bool]:
         if not isinstance(expectation, dict) or not expectation:
             return None
         if "file_state" in expectation or expectation.get("verifier") == "file_state":
             return file_state_verifier(expectation.get("file_state", expectation),
                                        base_dir=self.state_dir)
+        native = self._native_for(observation, scope)
         if "window_dismissed" in expectation or expectation.get("kind") == "window_dismissed":
             api = getattr(self.provider, "api", None)
-            hwnd = (observation or {}).get("window", {}).get("hwnd") if isinstance(observation, dict) else None
+            window = None
+            if isinstance(observation, dict):
+                window = observation.get("window")
+            elif native is not None:
+                window = getattr(native, "window", None)
+            hwnd = (window or {}).get("hwnd") if isinstance(window, dict) else None
             return window_dismissed_verifier(expectation, window_api=api, hwnd=hwnd)
-        if self.provider is not None and hasattr(self.provider, "check_expectation"):
-            return self.provider.check_expectation(observation, expectation,
-                                                   cancelled=self._cancel_check)
+        if self.provider is not None and native is not None and hasattr(
+                self.provider, "check_expectation"):
+            cancel = (lambda: self._scope_cancelled(scope)) if scope is not None else None
+            try:
+                return self.provider.check_expectation(native, expectation, cancelled=cancel)
+            except Exception:
+                return None
         return None
 
     def _verifier(self, expectation: dict, result: dict) -> Optional[bool]:
+        observation = result.get("observation")
+        native = self._native_for(observation)
+        ctx = dict(result)
+        ctx.setdefault("base_dir", str(self.state_dir))
         if isinstance(expectation, dict) and expectation.get("verifier"):
             fn = self.recovery.verifiers.get(str(expectation["verifier"]))
             if fn is not None:
-                return fn(result.get("observation"), expectation, result)
-        return self._check_expectation(result.get("observation"), expectation)
+                return fn(native if native is not None else observation, expectation, ctx)
+        return self._check_expectation(observation, expectation)
 
-    def _scope_key(self, scope: HostScope) -> str:
-        return _strip_secrets(scope.key)
-
+    # ── routing ────────────────────────────────────────────────────
     def _fresh_window(self, scope: HostScope) -> dict:
         window = self._windows.get(self._scope_key(scope))
         if not window:
@@ -164,7 +311,8 @@ class SharedCuaService:
         """Build a pure routing view from an actual observation (no model confidence)."""
         return {
             "window": payload.get("window") or {},
-            "revision": int(payload.get("revision") or self.router._router._last_revision or 0) + 1,
+            "revision": int(payload.get("revision") or getattr(
+                getattr(self.router, "_router", None), "_last_revision", 0) or 0) + 1,
             "token": payload.get("token") or "",
             "dom_candidates": payload.get("dom_candidates") or [],
             "uia_candidates": payload.get("uia_candidates") or payload.get("ui_elements") or [],
@@ -179,16 +327,18 @@ class SharedCuaService:
     def _decide(self, scope: HostScope, window: dict, *, target: Optional[dict] = None,
                 action: Optional[dict] = None, roi: Optional[dict] = None,
                 origin: str = "", url: str = "", strategy: str = "A") -> Any:
-        # Authorize strictly per host/conversation/run.
-        self.authorization.scope = scope
-        if not self.authorization.is_authorized(window):
+        auth = self.authorization_for(scope)
+        self._local.scope = scope
+        self._local.authorization = auth
+        if not auth.is_authorized(window):
             return self.router.decide(
                 {"window": window}, target=target, action=action, roi=roi,
                 origin=origin, url=url, strategy=strategy)
+        stored = self._observations.get(self._scope_key(scope), {})
         view = self._structured_view({
             "window": window,
-            "dom_candidates": self._observations.get(self._scope_key(scope), {}).get("dom_candidates", []),
-            "uia_candidates": self._observations.get(self._scope_key(scope), {}).get("uia_candidates", []),
+            "dom_candidates": stored.get("dom_candidates", []),
+            "uia_candidates": stored.get("uia_candidates", stored.get("ui_elements", [])),
             "uia_available": True, "uia_complete": True,
             "visual_available": True, "origin": origin, "url": url,
         })
@@ -197,18 +347,21 @@ class SharedCuaService:
             origin=origin, url=url, strategy=strategy,
             fresh_observation=True)
 
+    # ── desktop capabilities ───────────────────────────────────────
     def select(self, scope: HostScope, hwnd: Any) -> UnifiedReceipt:
         started = time.monotonic()
-        if self._cancel_check():
+        if self._scope_cancelled(scope):
             return self._receipt(status="CANCELLED", code="CANCELLED", reason_code="CANCELLED")
         if self.provider is None:
             return self._receipt(status="UNSUPPORTED", code="CAPABILITY_UNAVAILABLE",
                                  reason_code="CAPABILITY_UNAVAILABLE")
         try:
             window = self.provider.select_window(hwnd)
-            grant = self.authorization.authorize_window(window, "control")
-            self._windows[self._scope_key(scope)] = window
-            self._observations.pop(self._scope_key(scope), None)
+            grant = self.authorization_for(scope).authorize_window(window, "control")
+            key = self._scope_key(scope)
+            self._windows[key] = window
+            self._observations.pop(key, None)
+            self._native_obs.pop(key, None)
             return self._receipt(
                 status="VERIFIED", route="uia", capability="uia",
                 reason_code="OK", mode="semantic",
@@ -229,6 +382,9 @@ class SharedCuaService:
         started = time.monotonic()
         request = request or ObservationRequest()
         try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED")
             window = self._fresh_window(scope)
             decision = self._decide(scope, window, target=target, action=action,
                                     roi=roi, strategy=strategy)
@@ -244,10 +400,15 @@ class SharedCuaService:
                     screenshot=request.screenshot,
                     visual_localization=request.visual_localization,
                     region=request.region, purpose=request.purpose)
+            key = self._scope_key(scope)
             payload = self.observation.observe(
                 scope, window, request, route=decision.route,
-                reason_code=decision.reason_code, cancelled=self._cancel_check)
-            self._observations[self._scope_key(scope)] = payload
+                reason_code=decision.reason_code,
+                cancelled=lambda: self._scope_cancelled(scope),
+                native_sink=lambda obs: self._remember_native(scope, "", obs))
+            self._observations[key] = payload
+            self._remember_native(scope, str(payload.get("token") or ""),
+                                  self._native_obs.get(key))
             return self._receipt(
                 status="VERIFIED", route=decision.route, reason=decision.reason,
                 reason_code=decision.reason_code, mode=payload["mode"],
@@ -257,7 +418,8 @@ class SharedCuaService:
                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3),
                 metrics=self._metrics[-1] if self._metrics else None)
         except CoreError as exc:
-            return self._receipt(status="NOT_EXECUTED", code=exc.code, error=exc.message,
+            status = "CANCELLED" if exc.code == "CANCELLED" else "NOT_EXECUTED"
+            return self._receipt(status=status, code=exc.code, error=exc.message,
                                  reason_code=exc.code,
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except Exception as exc:
@@ -294,7 +456,8 @@ class SharedCuaService:
         payload = self._observations.get(self._scope_key(scope))
         if not payload or not token or token != payload.get("token"):
             return False, "STALE_OBSERVATION"
-        if self.clock() - float(payload.get("ts") or 0) > OBSERVATION_TTL_S:
+        ttl = float(getattr(self.observation, "token_ttl_s", OBSERVATION_TTL_S))
+        if self.clock() - float(payload.get("ts") or 0) > ttl:
             return False, "STALE_OBSERVATION"
         if self._identity(window) != self._identity(payload.get("window") or {}):
             return False, "WINDOW_CHANGED"
@@ -306,7 +469,7 @@ class SharedCuaService:
         action = str(params.get("action") or "")
         action_id = str(params.get("action_id") or uuid.uuid4().hex)
         try:
-            if self._cancel_check():
+            if self._scope_cancelled(scope):
                 return self._receipt(status="CANCELLED", code="CANCELLED",
                                      reason_code="CANCELLED", action=action,
                                      action_id=action_id)
@@ -360,40 +523,53 @@ class SharedCuaService:
             try:
                 out = self.provider.dispatch(
                     window, action, params,
-                    observation=getattr(self.observation, "provider", None) and
-                    self._last_native_observation(scope),
+                    observation=self._native_observation(scope),
                     expectation=params.get("expectation"),
-                    cancelled=self._cancel_check, return_observation=True)
+                    cancelled=lambda: self._scope_cancelled(scope),
+                    return_observation=True)
             except Exception as exc:
                 out = {"status": "UNKNOWN", "dispatched": None, "error": str(exc)}
             status = str(out.get("status") or "UNKNOWN")
             dispatched = bool(out.get("dispatched", status != "NOT_EXECUTED"))
-            if dispatched or status == "UNKNOWN":
+            if status == "UNKNOWN":
+                # Input may have landed: keep DISPATCHED_UNKNOWN and never replay.
                 self.recovery.mark_dispatched(scope, action_id, route=decision.route,
                                               reason_code=decision.reason_code)
-            else:
+            elif status == "VERIFIED":
                 self.recovery.mark_verified(scope, action_id,
-                                            verification={"undispatched": True})
+                                            verification={"verifier": "provider_receipt"})
+            else:
+                # NOT_EXECUTED / FAILED are known outcomes; do not leave the
+                # action permanently blocking later input.
+                self.recovery.mark_verified(
+                    scope, action_id,
+                    verification={"dispatched": dispatched, "status": status})
             after = out.pop("_observation", None)
             image_request = ObservationRequest(
                 mode="region" if params.get("region") else "full",
                 include_image=params.get("include_image") is True or action == "screenshot")
+            key = self._scope_key(scope)
             if after is not None:
                 after_payload = self.observation.publish(
                     after, request=image_request, scope=scope, route=decision.route,
-                    reason_code=decision.reason_code, receipt_status=status)
+                    reason_code=decision.reason_code, receipt_status=status,
+                    native_sink=lambda obs: self._set_native_observation(scope, obs))
             else:
                 after_payload = self.observation.observe(
                     scope, window, image_request, route=decision.route,
-                    reason_code=decision.reason_code, cancelled=self._cancel_check)
-            self._observations[self._scope_key(scope)] = after_payload
-            self._set_native_observation(scope, after)
+                    reason_code=decision.reason_code,
+                    cancelled=lambda: self._scope_cancelled(scope),
+                    native_sink=lambda obs: self._set_native_observation(scope, obs))
+            self._observations[key] = after_payload
+            self._remember_native(scope, str(after_payload.get("token") or ""),
+                                  self._native_observation(scope))
             if status == "UNKNOWN" and params.get("expectation"):
                 verifier = str(params.get("verifier") or "internal_observation")
                 rec = self.recovery.recover(
                     scope, action_id, fresh_observation=after_payload,
                     expectation=params["expectation"], verifier=verifier,
-                    window_identity=identity)
+                    window_identity=identity,
+                    verifier_context={"base_dir": str(self.state_dir)})
                 if rec.get("status") == "VERIFIED":
                     status = "VERIFIED"
             lifecycle = ("VERIFIED" if status == "VERIFIED" else
@@ -429,8 +605,9 @@ class SharedCuaService:
             return self._receipt(status="NOT_EXECUTED", code="INVALID_PARAMETERS",
                                  error="Batch requires 1 to 5 steps")
         receipts = []
+        batch_id = uuid.uuid4().hex[:8]
         for index, step in enumerate(steps):
-            if self._cancel_check():
+            if self._scope_cancelled(scope):
                 break
             obs = self.observe(scope, ObservationRequest(), target=step.get("semantic_target"))
             matches = (obs.observation or {}).get("ui_elements") or []
@@ -442,7 +619,7 @@ class SharedCuaService:
             request = {k: step[k] for k in ("action", "value", "clicks", "expectation",
                                             "include_image") if k in step}
             request.update(element_id=matches[0].get("id"),
-                           observation_token=obs.token, action_id=f"batch:{index}")
+                           observation_token=obs.token, action_id=f"batch:{batch_id}:{index}")
             out = self.action(scope, request)
             receipts.append({"action_id": out.action_id, "status": out.status,
                              "code": out.code, "route": out.route})
@@ -459,13 +636,14 @@ class SharedCuaService:
         obs = self.observe(scope, ObservationRequest())
         if obs.status != "VERIFIED":
             return obs
-        check = self._check_expectation(obs.observation, expectation or {})
+        check = self._check_expectation(obs.observation, expectation or {}, scope=scope)
         status = "VERIFIED" if check is True else "FAILED" if check is False else "UNKNOWN"
         if check is True and previous_action_id:
             rec = self.recovery.recover(
                 scope, previous_action_id, fresh_observation=obs.observation,
                 expectation=expectation or {}, verifier=verifier,
-                window_identity=self._identity(self._fresh_window(scope)))
+                window_identity=self._identity(self._fresh_window(scope)),
+                verifier_context={"base_dir": str(self.state_dir)})
             status = "VERIFIED" if rec.get("status") == "VERIFIED" else status
         return self._receipt(status=status,
                              code="OK" if status == "VERIFIED" else "VERIFICATION_FAILED",
@@ -481,14 +659,20 @@ class SharedCuaService:
              threshold: float = 0.01, region: Optional[dict] = None) -> UnifiedReceipt:
         started = time.monotonic()
         try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED")
             window = self._fresh_window(scope)
             out = self.observation.wait_for_change(
                 scope, window, timeout_s=timeout_s, threshold=threshold,
                 request=ObservationRequest(mode="region" if region else "full",
                                            include_image=False,
                                            visual_localization=True, region=region),
-                cancelled=self._cancel_check)
+                cancelled=lambda: self._scope_cancelled(scope),
+                native_sink=lambda obs: self._remember_native(scope, "", obs))
             payload = out.get("observation") or {}
+            self._remember_native(scope, str(payload.get("token") or ""),
+                                  self._native_obs.get(self._scope_key(scope)))
             return self._receipt(
                 status=out["status"], code=out.get("code", "OK"),
                 route=payload.get("mode", "full"), capability=payload.get("mode", "full"),
@@ -498,33 +682,395 @@ class SharedCuaService:
                 details={"changed": out["changed"], "diff": out["diff"]},
                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except CoreError as exc:
-            return self._receipt(status="NOT_EXECUTED", code=exc.code, error=exc.message,
+            status = "CANCELLED" if exc.code == "CANCELLED" else "NOT_EXECUTED"
+            return self._receipt(status=status, code=exc.code, error=exc.message,
                                  reason_code=exc.code)
 
-    def pause(self) -> dict:
+    def pause(self, scope: Optional[HostScope] = None) -> dict:
+        target = scope or self.authorization.scope
+        key = self._scope_key(target)
         if self.lease is not None:
-            return {"lease": self.lease.pause(self.authorization.scope.key, "USER_INPUT")}
+            return {"lease": self.lease.pause(key, "USER_INPUT")}
         return {"paused": True}
 
     def resume(self, scope: HostScope, window: Optional[dict] = None) -> dict:
         target_window = window or self._windows.get(self._scope_key(scope))
-        if target_window is not None and not self.authorization.is_authorized(target_window):
+        auth = self.authorization_for(scope)
+        if target_window is not None and not auth.is_authorized(target_window):
             raise CoreError("FOREGROUND_AUTHORIZATION_REQUIRED",
                             "Re-authorize the window before resuming", status="BLOCKED")
         if self.lease is not None:
-            return {"lease": self.lease.resume(self.authorization.scope.key)}
+            return {"lease": self.lease.resume(self._scope_key(scope))}
         return {"paused": False}
 
-    def cancel(self, *, reason: str = "user_cancel") -> dict:
-        self._cancel_check = lambda: True
-        return {"cancelled": True, "reason": reason}
+    def cancel(self, *, reason: str = "user_cancel",
+               scope: Optional[HostScope] = None) -> dict:
+        """Cancel one task scope; without a scope, cancel all future dispatches."""
+        if scope is None:
+            self._global_cancelled = True
+        else:
+            key = self._scope_key(scope)
+            self._cancelled_scopes.add(key)
+            if self.lease is not None:
+                try:
+                    self.lease.release(key)
+                except Exception:
+                    pass
+        return {"cancelled": True, "reason": reason,
+                "scope": scope.to_dict() if scope is not None else None}
+
+    def reset_cancel(self) -> None:
+        """Clear a global cancellation (task-scoped cancels are cleared by
+        ``release_scope`` / ``bind_cancel``)."""
+        self._global_cancelled = False
+
+    def release_scope(self, scope: HostScope, *, release_authorization: bool = True) -> dict:
+        """Release only the resources owned by this exact task scope."""
+        key = self._scope_key(scope)
+        self._cancelled_scopes.add(key)
+        self._windows.pop(key, None)
+        self._observations.pop(key, None)
+        self._native_obs.pop(key, None)
+        self._scoped_cancel.pop(key, None)
+        self._cancelled_scopes.discard(key)
+        released_auth = False
+        if release_authorization:
+            auth = self._authorizations.pop(key, None)
+            if auth is not None:
+                try:
+                    auth.release()
+                    released_auth = True
+                except Exception:
+                    pass
+        browser_released = False
+        if self.browser_manager is not None:
+            try:
+                self.browser.release_scope(scope)
+                browser_released = True
+            except Exception:
+                pass
+        return {"scope": scope.to_dict(), "authorization_released": released_auth,
+                "browser_released": browser_released}
 
     def route_info(self, *, target: Optional[dict] = None,
                    action: Optional[dict] = None, scope: Optional[HostScope] = None) -> dict:
+        scope = scope or HostScope()
         window = (self._windows.get(self._scope_key(scope)) if scope else None) or {}
-        decision = self._decide(scope or HostScope(), window, target=target, action=action)
-        return decision.to_dict()
+        decision = self._decide(scope, window, target=target, action=action)
+        info = decision.to_dict()
+        info["core_version"] = CORE_VERSION
+        info["capabilities"] = self.capability_summary()
+        return info
+
+    def capability_summary(self) -> dict:
+        return {
+            "dom": bool(self.browser.available),
+            "uia": self.provider is not None,
+            "region": self.provider is not None,
+            "full": self.provider is not None,
+            "teach_interpreter": bool(getattr(self.teach, "interpreter", None) is not None),
+            "browser_backend": self.browser.backend_kind(),
+            "browser_guidance": self.browser.guidance(),
+        }
+
+    # ── browser capabilities (T2): same state machine as desktop actions ──
+    def _browser_identity(self, scope: HostScope) -> list[Any]:
+        binding = self.browser.binding_for(scope) or {}
+        return [binding.get("instance_id"), binding.get("tab_id"), binding.get("origin")]
+
+    def _browser_publish(self, scope: HostScope, payload: dict) -> None:
+        key = self._scope_key(scope)
+        self._observations[key] = payload
+
+    def browser_open(self, scope: HostScope, *, url: str = "", origin: str = "",
+                     engine: str = "firefox", instance_id: str = "", tab_id: str = "",
+                     cdp_endpoint: str = "", allowed_origins: tuple[str, ...] = (),
+                     session_id: str = "", launch: Optional[bool] = None,
+                     goal: str = "") -> UnifiedReceipt:
+        """Attach or launch one explicitly authorized browser session.
+
+        Priority: reuse a controlled session already attached to this scope or
+        named by ``session_id``; otherwise attach the explicitly configured CDP
+        endpoint; otherwise launch a new controlled browser only when the user
+        chooses to (``launch=True`` or no endpoint/session given and a session
+        factory is available). Never scans ports or opens a public debug port.
+        """
+        started = time.monotonic()
+        try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED")
+            url_text = str(url or "")
+            origin_norm = normalize_origin(str(origin or url_text))
+            if not origin_norm or normalize_origin(url_text) != origin_norm:
+                raise CoreError("ORIGIN_NOT_AUTHORIZED",
+                                "A trusted origin and matching URL are required",
+                                status="BLOCKED")
+            manager = self.browser_manager
+            opened: dict = {}
+            if session_id and manager is not None:
+                opened = manager.attach_existing(scope, session_id)
+            elif cdp_endpoint:
+                opened = manager.attach_cdp(scope, endpoint=cdp_endpoint) if manager else {}
+            elif manager is not None and not manager.has_session(scope):
+                if launch is False:
+                    opened = {"started": False, "reason": "No browser session attached"}
+                else:
+                    opened = manager.open_controlled(
+                        scope, engine=engine, origins=tuple(allowed_origins) or (origin_norm,),
+                        goal=goal, consent=self.consent)
+            if opened and not opened.get("started", True):
+                guidance = opened.get("guidance") or self.browser.guidance()
+                return self._receipt(
+                    status="UNSUPPORTED" if opened.get("status") == "UNSUPPORTED" else "FAILED",
+                    code=str(opened.get("code") or "BROWSER_CDP_UNAVAILABLE"),
+                    error=str(opened.get("reason") or "Browser session is unavailable"),
+                    reason_code=str(opened.get("code") or "BROWSER_CDP_UNAVAILABLE"),
+                    details={"guidance": guidance})
+            binding = self.browser.authorize_instance(
+                scope, instance_id=instance_id or str(opened.get("session_id") or ""),
+                tab_id=tab_id, origin=origin_norm, url=url_text,
+                cdp_endpoint=cdp_endpoint, allowed_origins=tuple(allowed_origins or ()),
+                engine=engine)
+            # Mint the first DOM observation token so the authorized session can
+            # immediately navigate (navigation itself invalidates this token).
+            initial = {}
+            try:
+                initial = self.browser.observe(scope, ObservationRequest())
+                self._browser_publish(scope, initial)
+            except Exception:
+                initial = {}
+            self._sync_browser_capability()
+            return self._receipt(
+                status="VERIFIED", route="dom", reason_code="OK", capability="dom",
+                token=str(initial.get("token") or ""),
+                observation={"authorized": True, "binding": binding.get("binding", binding),
+                             "backend": self.browser.backend_kind()},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except CoreError as exc:
+            status = exc.status if exc.status in ("BLOCKED", "UNSUPPORTED", "CANCELLED") else "NOT_EXECUTED"
+            return self._receipt(status=status, code=exc.code, error=exc.message,
+                                 reason_code=exc.code,
+                                 details={"guidance": self.browser.guidance()},
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except Exception as exc:
+            return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 details={"guidance": self.browser.guidance()},
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+
+    def _sync_browser_capability(self) -> None:
+        available = bool(self.browser.available)
+        self.capabilities["dom"] = available
+        caps = getattr(self.router, "capabilities", None)
+        if isinstance(caps, dict):
+            caps["dom"] = available
+
+    def browser_observe(self, scope: HostScope,
+                        request: Optional[ObservationRequest] = None) -> UnifiedReceipt:
+        started = time.monotonic()
+        request = request or ObservationRequest()
+        try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED")
+            self._sync_browser_capability()
+            payload = self.browser.observe(scope, request)
+            self._browser_publish(scope, payload)
+            return self._receipt(
+                status="VERIFIED", route="dom", reason_code="UNIQUE_STRUCTURED_TARGET",
+                capability="dom", mode=payload.get("mode", "semantic"),
+                token=payload.get("token", ""), image=payload.get("image"),
+                observation={k: v for k, v in payload.items() if k != "image"},
+                details={"backend": self.browser.backend_kind()},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except CoreError as exc:
+            return self._receipt(
+                status=exc.status if exc.status in ("BLOCKED", "UNSUPPORTED", "CANCELLED") else "NOT_EXECUTED",
+                code=exc.code, error=exc.message, reason_code=exc.code,
+                details={"guidance": self.browser.guidance()},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except Exception as exc:
+            return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+
+    def browser_find(self, scope: HostScope, target: dict) -> UnifiedReceipt:
+        started = time.monotonic()
+        try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED")
+            result = self.browser.find(scope, target or {})
+            status = str(result.get("status") or "UNKNOWN")
+            return self._receipt(
+                status=status, code=str(result.get("code") or ("OK" if status == "VERIFIED" else "STALE_OBSERVATION")),
+                reason=str(result.get("reason") or ""),
+                reason_code=str(result.get("reason_code") or "OK"),
+                route="dom", capability="dom", token=str(result.get("token") or ""),
+                observation=result.get("observation"),
+                details={k: v for k, v in result.items()
+                         if k not in ("observation", "token", "status", "code", "reason_code", "reason")},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except CoreError as exc:
+            return self._receipt(
+                status=exc.status if exc.status in ("BLOCKED", "UNSUPPORTED", "CANCELLED") else "NOT_EXECUTED",
+                code=exc.code, error=exc.message, reason_code=exc.code,
+                details={"guidance": self.browser.guidance()},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except Exception as exc:
+            return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+
+    def browser_action(self, scope: HostScope, params: dict) -> UnifiedReceipt:
+        started = time.monotonic()
+        params = dict(params or {})
+        action = str(params.get("action") or "click")
+        action_id = str(params.get("action_id") or uuid.uuid4().hex)
+        try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED", action=action,
+                                     action_id=action_id)
+            identity = self._browser_identity(scope)
+            if not any(identity):
+                raise CoreError("ORIGIN_NOT_AUTHORIZED",
+                                "Authorize the browser session first", status="BLOCKED")
+            unresolved = self.recovery.unresolved(scope, identity)
+            if unresolved:
+                return self._receipt(
+                    status="BLOCKED", code="UNKNOWN_REQUIRES_VERIFICATION",
+                    error="Verify the previous uncertain browser action before sending input",
+                    reason_code="UNKNOWN_REQUIRES_VERIFICATION",
+                    lifecycle="DISPATCHED_UNKNOWN", action=action,
+                    action_id=unresolved[0].action_id)
+            token = str(params.get("observation_token") or params.get("frame_id") or "")
+            ok, reason = self.browser.token_valid(scope, token)
+            if not ok:
+                return self._receipt(status="NOT_EXECUTED", code=reason,
+                                     reason_code=reason, action=action,
+                                     action_id=action_id)
+            lease_state = self.lease.status() if self.lease is not None else {"paused": False}
+            if lease_state.get("paused"):
+                return self._receipt(status="NOT_EXECUTED", code="LEASE_PAUSED",
+                                     reason_code="BLOCKED_POLICY", action=action,
+                                     action_id=action_id)
+            target = params.get("target") or params.get("selector") or params.get("url") or ""
+            fingerprint = hashlib.sha256(json.dumps(
+                [action, target, params.get("value"), token], ensure_ascii=False,
+                sort_keys=True, default=str).encode("utf-8")).hexdigest()
+            self.recovery.begin(action_id, scope, window_identity=identity,
+                                fingerprint=fingerprint, route="dom",
+                                reason_code="UNIQUE_STRUCTURED_TARGET")
+            try:
+                out = self.browser.dispatch(scope, action, target, params)
+            except CoreError:
+                self.recovery.mark_verified(scope, action_id,
+                                            verification={"undispatched": True})
+                raise
+            except Exception as exc:
+                self.recovery.mark_dispatched(scope, action_id, route="dom")
+                return self._receipt(status="UNKNOWN", code="DISPATCH_FAILED",
+                                     error=str(exc), route="dom", capability="dom",
+                                     reason_code="UNKNOWN_REQUIRES_VERIFICATION",
+                                     lifecycle="DISPATCHED_UNKNOWN", action=action,
+                                     action_id=action_id,
+                                     elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+            raw_status = str(out.get("status") or ("VERIFIED" if out.get("ok") else "UNKNOWN")).upper()
+            if raw_status in ("OK", "DONE", "COMPLETED"):
+                raw_status = "VERIFIED"
+            if raw_status == "UNKNOWN":
+                self.recovery.mark_dispatched(scope, action_id, route="dom")
+            else:
+                self.recovery.mark_verified(scope, action_id,
+                                            verification={"dispatched": True,
+                                                          "status": raw_status})
+            # Any dispatched DOM action invalidates the prior token; a fresh
+            # observation is required before the next input.
+            after_payload = None
+            if raw_status in ("VERIFIED", "UNKNOWN") and not self._scope_cancelled(scope):
+                try:
+                    after_payload = self.browser.observe(
+                        scope, ObservationRequest(include_image=params.get("include_image") is True))
+                    self._browser_publish(scope, after_payload)
+                except Exception:
+                    after_payload = None
+            lifecycle = ("VERIFIED" if raw_status == "VERIFIED" else
+                         "UNDISPATCHED" if raw_status == "NOT_EXECUTED" else "DISPATCHED_UNKNOWN")
+            return self._receipt(
+                status=raw_status,
+                code=str(out.get("code") or ("OK" if raw_status == "VERIFIED" else "")),
+                error=str(out.get("error") or out.get("reason") or ""),
+                route="dom", reason_code=str(out.get("reason_code") or "UNIQUE_STRUCTURED_TARGET"),
+                capability="dom", lifecycle=lifecycle, action=action, action_id=action_id,
+                token=str((after_payload or {}).get("token") or ""),
+                image=(after_payload or {}).get("image"),
+                observation={k: v for k, v in (after_payload or {}).items() if k != "image"} or None,
+                details={"result": out},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except CoreError as exc:
+            return self._receipt(
+                status=exc.status if exc.status in ("BLOCKED", "UNSUPPORTED", "CANCELLED") else "NOT_EXECUTED",
+                code=exc.code, error=exc.message, reason_code=exc.code,
+                action=action, action_id=action_id,
+                details={"guidance": self.browser.guidance()},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except Exception as exc:
+            return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 action=action, action_id=action_id,
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+
+    def browser_verify(self, scope: HostScope, expectation: dict,
+                       previous_action_id: str = "",
+                       verifier: str = "internal_observation") -> UnifiedReceipt:
+        started = time.monotonic()
+        try:
+            if self._scope_cancelled(scope):
+                return self._receipt(status="CANCELLED", code="CANCELLED",
+                                     reason_code="CANCELLED")
+            out = self.browser.verify(scope, expectation or {})
+            raw = str(out.get("status") or "UNKNOWN").upper()
+            status = "VERIFIED" if raw in ("VERIFIED", "OK") else (
+                "FAILED" if raw == "FAILED" else "UNKNOWN")
+            if status == "VERIFIED" and previous_action_id:
+                # browser.verify reads the real DOM/URL state, so it is itself
+                # the trusted postcondition that resolves the pending action.
+                if self.recovery.get(scope, previous_action_id) is not None:
+                    self.recovery.mark_verified(
+                        scope, previous_action_id,
+                        verification={"verifier": "dom_postcondition",
+                                      "expectation": expectation or {}})
+            return self._receipt(
+                status=status, code="OK" if status == "VERIFIED" else "VERIFICATION_FAILED",
+                route="dom", reason_code="OK" if status == "VERIFIED" else "UNKNOWN_REQUIRES_VERIFICATION",
+                capability="dom", observation=out, details={"result": out},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except CoreError as exc:
+            return self._receipt(
+                status=exc.status if exc.status in ("BLOCKED", "UNSUPPORTED", "CANCELLED") else "NOT_EXECUTED",
+                code=exc.code, error=exc.message, reason_code=exc.code,
+                details={"guidance": self.browser.guidance()},
+                elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except Exception as exc:
+            return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+
+    def browser_release(self, scope: HostScope) -> dict:
+        return self.browser.release_scope(scope)
 
     def close(self) -> None:
+        for key in list(self._authorizations):
+            try:
+                self._authorizations[key].release()
+            except Exception:
+                pass
+        self._authorizations.clear()
         self.recovery.close()
-        self.authorization.release()
+        if self.browser_manager is not None:
+            try:
+                self.browser_manager.close()
+            except Exception:
+                pass
+        if self._owns_provider and self.provider is not None and hasattr(self.provider, "close"):
+            try:
+                self.provider.close()
+            except Exception:
+                pass

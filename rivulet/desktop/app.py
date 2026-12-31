@@ -469,6 +469,20 @@ class DesktopApp:
             snapshots=self._composition.snapshots,
             artifact_store=self._artifact_store,
         )
+        # T1：单一组合根创建共享 CUA 服务（窗口提供器、授权 UI 回调、lease、
+        # 技能库、浏览器会话管理器、Teach 服务），注入控制器与对话服务。
+        from rivulet.desktop.native_composition import get_native_composition
+        try:
+            self._cua_composition = get_native_composition()
+            self._controller.set_cua_adapter(self._cua_composition.adapter,
+                                             self._cua_composition)
+        except Exception as exc:
+            self._cua_composition = None
+            try:
+                write_brand_diagnostic("cua_composition_failed",
+                                       extra={"error": str(exc)[:200]})
+            except Exception:
+                pass
         self._controller.attach()
 
         from rivulet.desktop.windows.ambient import AmbientWindow
@@ -489,7 +503,9 @@ class DesktopApp:
         from rivulet.desktop.chat_computer import ChatComputer
         from rivulet.desktop.windows.chat_window import ChatWindow
         chat_store = ChatStore(self._state_file.parent / "chat.sqlite3")
-        self._chat_service = ChatService(chat_store, computer=ChatComputer(self._controller))
+        self._chat_service = ChatService(
+            chat_store, computer=ChatComputer(self._controller),
+            cua_composition=getattr(self, "_cua_composition", None))
         self._chat_window = ChatWindow(
             chat_store, theme=self.theme, service=self._chat_service)
         self._chat_window.taskWorkbenchRequested.connect(self._open_workbench)
@@ -1472,6 +1488,13 @@ class DesktopApp:
                 self._composition.stop()
             except Exception:
                 pass
+        if getattr(self, "_cua_composition", None) is not None:
+            try:
+                from rivulet.desktop.native_composition import reset_native_composition
+                reset_native_composition()
+            except Exception:
+                pass
+            self._cua_composition = None
 
     def stop(self):
         if self._chat_service and not self._chat_service.begin_shutdown():

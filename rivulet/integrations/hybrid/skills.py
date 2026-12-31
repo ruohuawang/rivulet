@@ -441,8 +441,14 @@ class SkillExecutor:
             cancel: Optional[Callable[[], bool]] = None,
             pause: Optional[Callable[[], bool]] = None,
             takeover: Optional[Callable[[], bool]] = None,
-            observation_token: str = "") -> dict:
-        """Run bound steps with fresh observation, verification and recovery."""
+            observation_token: str = "",
+            start_index: int = 0) -> dict:
+        """Run bound steps with fresh observation, verification and recovery.
+
+        ``start_index`` resumes a paused run at the failed/paused step after a
+        fresh observation; an already-dispatched UNKNOWN step is still only
+        resolved by trusted verification and never replayed.
+        """
         doc = self.registry.get(skill_id, revision)
         problems = validate_skill_document(doc)
         if problems:
@@ -460,7 +466,7 @@ class SkillExecutor:
         history: list[dict] = []
         status = "VERIFIED"
         failure: dict = {}
-        step_index = 0
+        step_index = max(0, min(int(start_index or 0), len(steps)))
         executed = 0
 
         while step_index < len(steps) and executed < self.max_steps:
@@ -511,6 +517,14 @@ class SkillExecutor:
                 status, failure = "FAILED", {"reason": exc.message, "step_index": step_index}
                 break
             observation = observe() if observe is not None else None
+            # Every step acts on a freshly observed state; carry its token so
+            # the action is not rejected as STALE_OBSERVATION.
+            fresh_token = observation_token
+            if isinstance(observation, dict):
+                fresh_token = (observation.get("observation_token")
+                               or observation.get("token") or fresh_token)
+            elif observation is not None:
+                fresh_token = getattr(observation, "token", "") or fresh_token
             target = bound_step.get("target") or {}
             decision = self._route_step(
                 router, observation, target, action, scope,
@@ -531,7 +545,7 @@ class SkillExecutor:
             params = dict(bound_step.get("parameters") or {})
             params.update({"expectation": bound_step.get("expectation"),
                            "target": target, "route": route,
-                           "observation_token": observation_token})
+                           "observation_token": fresh_token})
             for key in ("element_id", "observation_token"):
                 if resolved.get(key):
                     params[key] = resolved[key]
@@ -551,6 +565,22 @@ class SkillExecutor:
                 if lifecycle == "UNDISPATCHED" and attempt < max_attempts:
                     # Nothing was dispatched: re-ground with a fresh observation.
                     observation = observe() if observe is not None else None
+                    if isinstance(observation, dict):
+                        retry_token = (observation.get("observation_token")
+                                       or observation.get("token") or "")
+                    elif observation is not None:
+                        retry_token = getattr(observation, "token", "") or ""
+                    else:
+                        retry_token = ""
+                    if retry_token:
+                        params["observation_token"] = retry_token
+                    if resolver is not None:
+                        retry_resolved = resolver(target, bound_step.get("coordinate_hint"),
+                                                  step=bound_step)
+                        if retry_resolved.get("resolved", True):
+                            for key in ("element_id", "observation_token", "x", "y"):
+                                if retry_resolved.get(key) is not None:
+                                    params[key] = retry_resolved[key]
                     continue
                 if lifecycle == "DISPATCHED_UNKNOWN" or out.get("status") == "UNKNOWN":
                     step_status = "UNKNOWN"
@@ -598,6 +628,7 @@ class SkillExecutor:
         result = {"status": status, "skill_id": skill_id, "revision": int(doc["revision"]),
                   "steps": history, "failure": failure,
                   "recovery_position": (failure or {}).get("recovery_position"),
+                  "next_step_index": step_index if status in {"PAUSED", "CANCELLED", "TAKEOVER"} else None,
                   "elapsed_ms": round((time.monotonic() - started_at) * 1000.0, 3)}
         self.registry.append_history(scope, result)
         return result

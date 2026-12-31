@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 1
 export const SCHEMA_VERSION = '1.2.0'
-export const CORE_VERSION = '1.5.3'
+export const CORE_VERSION = '1.5.4'
 export const CAPABILITIES = ['dom', 'uia', 'region', 'full', 'unsupported']
 export const OBSERVATION_MODES = ['semantic', 'region', 'full']
 export const REASON_CODES = [

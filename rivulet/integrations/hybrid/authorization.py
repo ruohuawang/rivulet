@@ -40,7 +40,7 @@ __all__ = [
     "HostAuthorization", "VersionMismatchError",
 ]
 
-CORE_VERSION = "1.5.3"
+CORE_VERSION = "1.5.4"
 _PROCESS_LOCKS: dict[str, threading.RLock] = {}
 _PROCESS_LOCKS_GUARD = threading.Lock()
 
@@ -90,8 +90,12 @@ def atomic_json_transaction(path: Path, *, default: Any = None,
                 box["data"] = loaded
                 yield box
                 if mutate is not None and not box["dirty"]:
-                    box["data"] = mutate(loaded)
-                    box["dirty"] = True
+                    updated = mutate(loaded)
+                    # A mutate callback may refuse a change by returning False/None;
+                    # never overwrite the state file with a non-dict sentinel.
+                    if isinstance(updated, dict):
+                        box["data"] = updated
+                        box["dirty"] = True
                 if box["dirty"]:
                     tmp = path.with_name(path.name + f".{uuid.uuid4().hex}.tmp")
                     try:
@@ -163,16 +167,28 @@ class HostAuthorization:
             return box["data"]
 
     def authorize_window(self, window: dict, purpose: str = "control") -> dict:
-        """Require interactive consent and exclusive ownership of this window."""
+        """Require interactive consent and exclusive ownership of this window.
+
+        In-scope reuse: a window already authorized and owned by this exact
+        scope is renewed without prompting again. Sensitive purposes and a
+        window owned by another host/conversation still require consent.
+        """
         identity = self.identity(window)
         key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
         with atomic_json_transaction(self.lease_path, default={}) as box:
             owners = dict(box["data"] or {})
             current = owners.get(key)
+            owned_by_scope = bool(current and current.get("owner") == self._scope_id()
+                                  and float(current.get("expires_at") or 0) > self.clock())
+            scopes = self._read_scopes()
+            entry = scopes.get(self._scope_id())
+            recorded = bool(isinstance(entry, dict)
+                            and key in (entry.get("windows") or {})
+                            and (entry.get("windows") or {})[key].get("purpose") == purpose)
             if current and current.get("owner") != self._scope_id():
                 if float(current.get("expires_at") or 0) > self.clock():
                     raise PermissionError("Another host or conversation owns this window")
-            if not self.consent(window, purpose):
+            if not (owned_by_scope and recorded) and not self.consent(window, purpose):
                 raise PermissionError("Window access was not approved")
             owners[key] = {
                 "owner": self._scope_id(),
@@ -205,29 +221,71 @@ class HostAuthorization:
         owner = owners.get(key)
         return bool(owner and owner.get("owner") == self._scope_id())
 
-    def bind_page(self, origin: Any, url: Any) -> dict | bool:
-        """Bind a browser page explicitly; never reuse authorization across origins."""
+    def bind_page(self, origin: Any, url: Any, *, allowed_origins: tuple[str, ...] = (),
+                  replace_existing: bool = False) -> dict | bool:
+        """Bind a browser page explicitly; never reuse authorization across origins.
+
+        A different origin requires ``reverify_origin`` (explicit consent);
+        an existing binding for another origin is never silently replaced.
+        """
         origin_norm = normalize_origin(str(origin or ""))
         url_text = str(url or "")
         if not origin_norm or not url_text:
             return False
+        allowed = tuple(o for o in (normalize_origin(str(x)) for x in allowed_origins) if o)
         if self.allowed_origins and origin_norm not in self.allowed_origins:
             return False
+        if allowed and origin_norm not in allowed:
+            return False
         if normalize_origin(url_text) != origin_norm:
+            return False
+        current = self.page_binding()
+        if current and current.get("origin") != origin_norm and not replace_existing:
             return False
 
         def _bind(scope_map: dict) -> dict:
             entry = scope_map.setdefault(self._scope_id(), {"windows": {}, "pages": {}})
             pages = entry.setdefault("pages", {})
-            for existing in pages.values():
-                if isinstance(existing, dict) and existing.get("origin") != origin_norm:
-                    return False
             pages[origin_norm] = {"origin": origin_norm, "url": url_text,
                                   "bound_at": self.clock(),
                                   "scope": self._scope_id()}
             return scope_map
 
         result = self._update_scopes(_bind)
+        pages = (result.get(self._scope_id()) or {}).get("pages") or {}
+        return dict(pages.get(origin_norm)) if origin_norm in pages else False
+
+    def page_binding(self) -> dict:
+        """Return the single current page binding for this scope (if any)."""
+        scopes = self._read_scopes()
+        pages = ((scopes.get(self._scope_id()) or {}).get("pages") or {})
+        for value in pages.values():
+            if isinstance(value, dict):
+                return dict(value)
+        return {}
+
+    def reverify_origin(self, origin: Any, url: Any, *,
+                        allowed_origins: tuple[str, ...] = ()) -> dict | bool:
+        """Cross-origin navigation: drop the old binding and ask the user again."""
+        origin_norm = normalize_origin(str(origin or ""))
+        url_text = str(url or "")
+        if not origin_norm or normalize_origin(url_text) != origin_norm:
+            return False
+        allowed = tuple(o for o in (normalize_origin(str(x)) for x in allowed_origins) if o)
+        if (self.allowed_origins and origin_norm not in self.allowed_origins) or (
+                allowed and origin_norm not in allowed):
+            return False
+        if not self.consent({"title": url_text, "origin": origin_norm}, "control"):
+            return False
+
+        def _replace(scope_map: dict) -> dict:
+            entry = scope_map.setdefault(self._scope_id(), {"windows": {}, "pages": {}})
+            entry["pages"] = {origin_norm: {"origin": origin_norm, "url": url_text,
+                                            "bound_at": self.clock(),
+                                            "scope": self._scope_id()}}
+            return scope_map
+
+        result = self._update_scopes(_replace)
         pages = (result.get(self._scope_id()) or {}).get("pages") or {}
         return dict(pages.get(origin_norm)) if origin_norm in pages else False
 

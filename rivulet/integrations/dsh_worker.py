@@ -901,6 +901,12 @@ class DshWorker:
                     offset=int(params.get("offset") or 0),
                     limit=int(params.get("limit") or 3),
                     allow_model_transfer=params.get("allow_model_transfer") is True)
+            if op in ("teach_interpret", "interpret_video", "teach_interpret_trajectory"):
+                trajectory = params.get("trajectory") or self._trajectories.get(scope_key, {})
+                return {"interpretation": teach.interpret_trajectory(
+                    trajectory, scope=scope, goal=str(params.get("goal") or ""),
+                    allow_model_transfer=params.get("allow_model_transfer") is True,
+                    cancel=self.context.request_cancelled)}
             if op in ("teach_annotate", "annotate"):
                 return {"trajectory": teach.annotate(
                     params.get("trajectory") or {}, params.get("annotations") or [],
@@ -962,44 +968,66 @@ class DshWorker:
         raise CuaError("INVALID_PARAMETERS", f"unsupported core method: {method}")
 
     def _handle_browser(self, params: dict) -> dict:
-        """Explicit instance/tab/origin-authorized browser operations (T3)."""
+        """Explicit instance/tab/origin-authorized browser operations (T2).
+
+        Delegates to the same ``SharedCuaService`` browser state machine used by
+        the native entry (open → observe/find → action → verify → release).
+        """
         core = self.context.background_sessions.core if self.context.background else None
         if core is None:
             from rivulet.integrations.hybrid.service import SharedCuaService
             core = SharedCuaService(clock=self.context.clock,
                                     cancel=self.context.request_cancelled)
-        adapter = core.browser
-        if not adapter.available:
-            return adapter.unsupported()
-        from rivulet.integrations.hybrid.contracts import HostScope
-        scope = HostScope(host="dsh", conversation_id=str(
-            params.get("_session_id") or self.context.session_id or "dsh"))
+        from rivulet.integrations.hybrid.contracts import HostScope, ObservationRequest
+        scope = HostScope(
+            host="dsh",
+            conversation_id=str(params.get("_session_id") or self.context.session_id or "dsh"),
+            run_id=self.context.run_id)
         op = str(params.get("op") or params.get("action") or "observe")
         try:
-            if op == "authorize":
-                return adapter.authorize_instance(
-                    scope, instance_id=str(params.get("instance_id") or ""),
-                    tab_id=str(params.get("tab_id") or ""),
+            if op in ("guidance", "capabilities", "route"):
+                return {"status": "VERIFIED", "code": "OK", "route": "dom",
+                        "details": {"guidance": core.browser.guidance(),
+                                    "capabilities": core.capability_summary()}}
+            if op in ("open", "authorize"):
+                launch = params.get("launch")
+                if op == "authorize" and not isinstance(launch, bool):
+                    # Legacy authorize binds an explicitly attached session/tab.
+                    launch = bool(params.get("session_id") or params.get("cdp_endpoint"))
+                return core.browser_open(
+                    scope, url=str(params.get("url") or ""),
                     origin=str(params.get("origin") or ""),
-                    url=str(params.get("url") or ""),
+                    engine=str(params.get("engine") or "firefox"),
+                    instance_id=str(params.get("instance_id") or ""),
+                    tab_id=str(params.get("tab_id") or ""),
                     cdp_endpoint=str(params.get("cdp_endpoint") or ""),
-                    allowed_origins=tuple(params.get("allowed_origins") or ()))
-            if op == "target":
-                target = adapter.target(scope, str(params.get("selector") or ""))
-                return {"target": target.to_dict(), "route": "dom",
-                        "reason_code": "UNIQUE_STRUCTURED_TARGET"}
+                    allowed_origins=tuple(params.get("allowed_origins") or ()),
+                    session_id=str(params.get("session_id") or ""),
+                    launch=launch if isinstance(launch, bool) else None,
+                    goal=str(params.get("goal") or "")).to_dict()
             if op == "observe":
-                return {"observation": adapter.observe(scope), "route": "dom",
-                        "reason_code": "UNIQUE_STRUCTURED_TARGET"}
-            if op == "dispatch":
-                out = adapter.dispatch(scope, str(params.get("action") or "click"),
-                                       params.get("target") or params.get("selector") or "",
-                                       params.get("params") or {})
-                return {"result": out, "route": out.get("route", "dom"),
-                        "status": out.get("status", "VERIFIED")}
+                return core.browser_observe(scope, ObservationRequest(
+                    include_image=params.get("include_image") is True,
+                    mode=str(params.get("mode") or "semantic"))).to_dict()
+            if op in ("find", "target"):
+                target = params.get("target") or params.get("semantic_target") or {}
+                if not target and params.get("selector"):
+                    target = {"selector": str(params.get("selector"))}
+                return core.browser_find(scope, dict(target)).to_dict()
+            if op in ("dispatch", "click", "fill", "navigate", "scroll", "set_value",
+                      "right_click", "double_click", "invoke"):
+                payload = dict(params)
+                if op != "dispatch":
+                    payload["action"] = op
+                return core.browser_action(scope, payload).to_dict()
             if op == "verify":
-                out = adapter.verify(scope, params.get("expectation") or {})
-                return {"result": out, "route": "dom"}
+                return core.browser_verify(
+                    scope, params.get("expectation") or {},
+                    previous_action_id=str(params.get("previous_action_id") or ""),
+                    verifier=str(params.get("verifier") or "internal_observation")).to_dict()
+            if op in ("release", "close"):
+                return {"status": "VERIFIED", "code": "OK", "route": "dom",
+                        "details": core.browser_release(scope)}
             raise CuaError("INVALID_PARAMETERS", f"unsupported browser operation: {op}")
         except CoreError as exc:
             return {"status": "BLOCKED", "code": exc.code, "error": exc.message,

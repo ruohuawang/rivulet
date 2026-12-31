@@ -63,14 +63,24 @@ def save_settings(settings, path=None):
 
 
 class ChatBrowserTools:
-    """A browser session belongs to one chat request and closes with that request."""
+    """A browser session belongs to one chat request and closes with that request.
 
-    def __init__(self, settings, request_id, cancel, *, cua_adapter=None):
+    When the shared CUA Core adapter is injected, browser tools go through the
+    Core browser state machine (open → observe/find → action → verify), reusing
+    the user-configured allowed origins without any CDP parameters. When the
+    Core has no authorized connection/session it returns explicit guidance and
+    never scans debug ports or opens a public one.
+    """
+
+    def __init__(self, settings, request_id, cancel, *, cua_adapter=None, goal=""):
         self.settings = normalize_settings(**settings)
         self.request_id = request_id
         self.cancel = cancel
         self.cua_adapter = cua_adapter
+        self.goal = str(goal or "普通对话中的浏览器任务")
         self.runner = None
+        self._opened = False
+        self._token = ""
 
     def _start(self):
         from rivulet.desktop.browser_task_runner import BrowserTaskRunner
@@ -96,18 +106,74 @@ class ChatBrowserTools:
                 self.close()
                 raise
 
+    def _core(self, name, args):
+        from rivulet.kernel.task_grants import normalize_origin
+        args = dict(args or {})
+        if not self.settings["enabled"]:
+            return {"status": "BLOCKED", "code": "BLOCKED_POLICY",
+                    "error": "浏览器工具未启用，请先在对话工具设置中启用并配置允许的网站"}
+        if self.cancel.is_set():
+            return {"status": "CANCELLED", "code": "CANCELLED", "error": "请求已停止"}
+        if name == "browser_navigate":
+            url = str(args.get("url") or "")
+            try:
+                origin = normalize_origin(url)
+            except ValueError:
+                return {"status": "NOT_EXECUTED", "code": "INVALID_PARAMETERS",
+                        "error": "无效的网页地址"}
+            if origin not in self.settings["origins"]:
+                return {"status": "BLOCKED", "code": "ORIGIN_NOT_AUTHORIZED",
+                        "error": "网站不在浏览器工具允许范围，请在工具设置中配置"}
+            if not self._opened:
+                opened = self.cua_adapter._browser({
+                    "action": "open", "url": url, "origin": origin,
+                    "engine": self.settings["engine"],
+                    "allowed_origins": list(self.settings["origins"]),
+                    "launch": True, "goal": self.goal,
+                })
+                if opened.get("status") != "VERIFIED":
+                    return opened
+                self._opened = True
+                self._token = str(opened.get("token") or "")
+            result = self.cua_adapter._browser({
+                "action": "navigate", "url": url, "target": url,
+                "observation_token": self._token})
+            self._token = str(result.get("token") or "")
+            return result
+        if not self._opened:
+            guidance = self.cua_adapter._browser({"action": "guidance"})
+            return {"status": "BLOCKED", "code": "ORIGIN_NOT_AUTHORIZED",
+                    "error": "请先调用 browser_navigate 打开允许范围内的网站并授权受控浏览器会话",
+                    "details": {"guidance": (guidance.get("details") or {}).get("guidance", {})}}
+        if name == "browser_read":
+            result = self.cua_adapter._browser({"action": "observe"})
+            self._token = str(result.get("token") or "")
+            return result
+        op = {"browser_click": "click", "browser_fill": "fill",
+              "browser_scroll": "scroll"}.get(name)
+        if op is None:
+            return {"status": "NOT_EXECUTED", "code": "UNSUPPORTED_ACTION",
+                    "error": f"不支持的浏览器工具: {name}"}
+        if not self._token:
+            observed = self.cua_adapter._browser({"action": "observe"})
+            if observed.get("status") != "VERIFIED":
+                return observed
+            self._token = str(observed.get("token") or "")
+        payload = dict(args)
+        payload.update({"action": op, "observation_token": self._token})
+        result = self.cua_adapter._browser(payload)
+        self._token = str(result.get("token") or "")
+        return result
+
     def call(self, name, args):
         from rivulet.kernel.task_grants import normalize_origin
         if self.cancel.is_set():
             return json.dumps({"error": "请求已停止"}, ensure_ascii=False)
         if self.cua_adapter is not None and name in {"browser_navigate", "browser_read",
                                                      "browser_click", "browser_fill", "browser_scroll"}:
-            # Delegate to shared Core browser adapter, reusing the user-approved
-            # origins configured for this request; never auto-open a debug port.
-            op = {"browser_navigate": "navigate", "browser_read": "observe",
-                  "browser_click": "click", "browser_fill": "fill",
-                  "browser_scroll": "scroll"}[name]
-            result = self.cua_adapter._browser({"action": op, **(args or {})})
+            # Shared Core browser state machine: same receipts and recovery as
+            # desktop tasks; never auto-opens a debug port.
+            result = self._core(name, args)
             result["backend"] = "shared_cua_core"
             return json.dumps(result, ensure_ascii=False, default=str)
         if name == "browser_navigate":
@@ -129,6 +195,13 @@ class ChatBrowserTools:
         return set(BROWSER_TOOL_NAMES)
 
     def close(self):
+        if self.cua_adapter is not None and self._opened:
+            try:
+                self.cua_adapter._browser({"action": "release"})
+            except Exception:
+                pass
+            self._opened = False
+            self._token = ""
         if self.runner is not None:
             self.runner.close(reason="chat_request_finished")
             self.runner = None

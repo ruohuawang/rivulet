@@ -1,5 +1,65 @@
 # 更新记录
 
+## 1.5.4
+
+> 源码交付：仅完成静态源码、调用链阅读与文档核对；未运行测试、回归、实机运行、模型 preflight、性能测量、实验、验收矩阵或技能试运行，不宣称任何未运行能力已验证或性能提升。保留既有测试与数据，未改动权限边界（范围内操作复用授权，敏感/越界操作仍需确认）。
+
+### T1（P0）原生默认入口与单一组合根
+
+- 新增 `rivulet/desktop/native_composition.py`（`NativeCuaComposition` / `get_native_composition`）：一次创建 `BackgroundDesktop(persistent_helper=True)` 窗口提供器、`HostAuthorization`、`DesktopLease`、授权 UI 回调（默认 `request_desktop_consent`，可由宿主注入）、`SharedCuaService`、`BrowserSessionManager`、`TeachService`（含原生图像模型解释器）、共享 `SkillRegistry` 与 `NativeAdapter` 视图；共享资源（提供器、lease、技能库）生命周期独立于任务生命周期，`close()` 统一释放。
+- `rivulet/desktop/native_adapter.py`：`NativeAdapter` 未显式传入 service 时通过共享组合根构建；`with_scope` 传递组合根；新增 `cua_windows` 只读窗口列表工具；`cua_pause`/`cua_resume`/`cua_cancel` 在宿主级适配器上控制全部活动任务作用域，在任务级适配器上仅控制自身作用域；`cua_browser` 与 `cua_teach_*`（含 `cua_teach_interpret`）统一走共享服务。
+- `rivulet/desktop/controller.py`：`DesktopController` 新增 `cua_composition`、`stream_compat`、`set_cua_adapter`、`core_task_ids`、`cancel_task`；注入适配器后 `submit` 默认把普通桌面任务提交给共享 Core（`_submit_core_task` / `_run_core_task` / `_run_core_loop`），为每个任务创建独立 `HostScope(host="native", conversation_id, run_id=task_id)` 与取消信号，绑定 `SharedCuaService.bind_cancel`，任务结束只释放本作用域（`release_scope`）；`stop`/`close` 取消并等待本控制器拥有的 Core 任务。仅当 `stream_compat=True` 或 `RIVULET_DESKTOP_STREAM_COMPAT=1` 时走旧 `StreamRuntime`，未知状态不自动回退/重放。
+- `rivulet/desktop/chat.py`：`ChatService` 接受 `cua_composition`，为每个对话请求创建独立作用域并绑定 `run.cancel.is_set`，请求结束释放该作用域；启用浏览器工具设置时注册 `ChatBrowserTools`（走共享 Core 浏览器状态机）；系统提示说明浏览器工具与未知状态处理。
+- `rivulet/desktop/app.py`：`_setup` 创建共享组合根并注入 `DesktopController` 与 `ChatService`；`shutdown_daemon` 关闭并重置共享组合根；组合根创建失败记录诊断并保持显式兼容路径，不伪造能力。
+- UI：原生「能力设置 → 电脑控制」展示实际 `status/code/route/reason_code/mode/capability/lifecycle/core_version/capabilities/details/error`，无编造能力；`TeachDialog` 通过组合根共享 Teach 服务与技能库。
+
+### T2（P0）浏览器产品集成
+
+- 新增 `rivulet/integrations/hybrid/browser_session.py`：`browser_guidance()` 中文可执行指引；`ControlledSessionTransport`（`backend_kind=controlled_playwright`）通过受控 `ControlledBrowserSession` 读取页面状态、查询 DOM 候选、映射 `navigate/click/fill/scroll` 并做文本/URL/标题后置条件核验；`BrowserSessionManager` 管理每作用域会话（自有/借用标记、显式 CDP 端点仅允许本地回环、拒绝通配/公网调试端口、不扫描端口；启动受控浏览器必须先获用户同意，独立确认类事件一律拒绝自动批准；释放时自有会话关闭、借用会话仅解除绑定）。
+- `rivulet/integrations/hybrid/browser.py`：`BrowserAdapter` 实现 `observe/find/dispatch/verify/token_valid/authorize_instance/release_scope`；DOM token 绑定 origin/url/tab/instance 与 TTL；导航使旧 token 失效，同源更新 URL，跨 origin 必须 `reverify_origin` 重新征求同意；派发前重新核验目标唯一性与页面身份；结构化优先，无法取得图像时显式 `visual_unavailable` + `CAPABILITY_UNAVAILABLE`；缺少连接时 `BROWSER_CDP_UNAVAILABLE` + 指引。
+- `rivulet/integrations/hybrid/service.py`：新增 `browser_open` / `browser_observe` / `browser_find` / `browser_action` / `browser_verify` / `browser_release`，与桌面动作共用回执、`RecoveryController` 未决阻断、lease 暂停检查与派发后重新观察；`browser_open` 在授权后生成首个 DOM token 供首次导航使用。
+- 原生 `NativeAdapter._browser`、`ChatBrowserTools._core`（用户配置的允许网站，无需 CDP 参数；无授权连接返回指引）、DSH `DshWorker._handle_browser` 与插件 `rivulet_cua_browser`（`open/authorize/observe/find/target/dispatch/click/fill/navigate/scroll/verify/release/guidance/capabilities`）共用同一接口。
+
+### T3（P1）Teach 视频理解
+
+- `rivulet/integrations/hybrid/teach.py`：`sanitize_interpreted_steps` / `steps_to_annotations` 强制 `needs_review=true`，只保留 `action/target/target_candidates/params/parameter_candidates/preconditions/postconditions/time_range/evidence_frames/confidence`；过滤 UIA AutomationId、element_id、hwnd/pid、坐标与原始输入文本；`type` 仅写入 `{input_value}` 占位参数，模型猜测的文本/按键进入 `parameter_candidates`；`ModelProviderInterpreter` 与 `HostAgentInterpreter` 统一清洗。
+- `TeachService.interpret` 按时间顺序分批（每批 1–3 帧）调用注入解释器并附带任务目标，合并步骤并标注批次与帧索引；`interpret_trajectory` 将结果转为可编辑草稿标注；未同意传输/无解释器/失败/无可用步骤时返回 `MANUAL_ANNOTATION_REQUIRED` 并保留人工标注路径。
+- 原生：`native_composition.native_model_provider` 使用用户配置的当前激活模型（`build_llm(load_cfg())` + `LLMClient` + `EgressGuard`），要求模型输出 JSON 步骤；`TeachDialog` 新增「AI 理解视频」按钮（每次传输单独确认），草稿生成/保存/版本管理改用共享 `TeachService`/`SkillRegistry`（`skills` 目录与 DSH 共用）。
+- DSH：`DshWorker._handle_core` 增加 `teach_interpret`/`interpret_video`/`teach_interpret_trajectory`（仅在 `allow_model_transfer=true` 时调用解释器）；插件 `rivulet_teach` 枚举同步增加。
+
+### T4（P1）执行生命周期静态整改（仅静态确认缺陷）
+
+- `authorization.py`：`atomic_json_transaction` 仅在 `mutate` 返回 dict 时持久化，修复 `bind_page` 拒绝时把授权文件覆盖为 `false`；`authorize_window` 对同作用域已授权同用途窗口复用授权，不重复弹窗，其他所有者仍拒绝；`bind_page` 支持单次 `allowed_origins`，拒绝跨 origin 覆盖；新增 `page_binding` / `reverify_origin`。
+- `recovery.py`：`RecoveryController` 启动时从 `pending_receipts.json` 恢复持久化未决回执（按 scope+action_id 键存储），重启后仍阻断未核验动作。
+- `observation.py`：观察/等待支持 `native_sink` 保留原生观测对象，并在开始处检查取消。
+- `vision/background_pool.py`：停止常驻 helper 时 kill 后 `wait(timeout=2)` 回收；子进程 `stderr=DEVNULL` 避免未读取管道阻塞。
+- `skills.py`：`SkillExecutor.run` 支持 `start_index` 续跑；每步从新观察提取 token；`UNDISPATCHED` 重试重新观察并重新解析目标；结果返回 `next_step_index`。
+- `service.py`：以线程本地活动作用域 + 作用域授权表替代共享可变 `authorization.scope`；`cancel(scope=...)` 仅取消该作用域，无 scope 才全局；`release_scope` 仅释放该作用域授权/观测/原生观测/浏览器会话；`action` 仅 `UNKNOWN` 保持 `DISPATCHED_UNKNOWN`，未派发/失败正确关闭；`check_expectation`/验证器使用原生观测与作用域取消；`close` 仅在自有 provider 时关闭。
+
+### 已接线入口
+
+| 入口 | 文件 | 共享 Core 方法 |
+|---|---|---|
+| 原生桌面默认任务 | `desktop/controller.py` (`submit` → `_run_core_loop`) | `cua_windows`/`select`/`observe`/`find`/`action`/`batch`/`verify`/`wait`/`route` |
+| 原生对话工具 | `desktop/chat.py` + `desktop/native_adapter.py` | `NativeAdapter.execute` → `SharedCuaService` |
+| 原生对话浏览器工具 | `desktop/chat_browser.py` (`ChatBrowserTools`) | `browser_open`/`browser_action`/`browser_observe`/`browser_release` |
+| 原生能力面板 / 示范学习 | `desktop/windows/capabilities.py`、`teach_dialog.py` | `NativeAdapter`、`TeachService`、`SkillRegistry` |
+| DSH 工具 | `integrations/dsh_worker.py`、`plugins/rivulet-cua/{index.js,schema.js}` | `_handle_core` / `_handle_browser` → `SharedCuaService` |
+
+### 未完成能力与已知限制
+
+- 未运行任何测试、实机回归、模型 preflight、浏览器实机操作、视频理解准确率测量或技能试运行；以上改动仅经静态源码阅读与 `py_compile` 语法检查。
+- 受控浏览器依赖环境中已安装的 Playwright 及浏览器；未自动安装浏览器、未实现 CDP 自动发现；原生 GUI 的授权回调默认使用系统确认框，未接入更细粒度的应用内授权面板。
+- Teach 视频理解使用当前激活模型，未校验模型是否支持图像输入；若模型不支持图像或返回非 JSON，将返回 `MANUAL_ANNOTATION_REQUIRED`，需人工标注。
+- DSH 侧视频理解需宿主 Agent 配合（`teach_get_frames` → 宿主理解 → `teach_annotate` 或 `teach_interpret` 且 `allow_model_transfer=true`）；未在 DSH 实机运行验证。
+- 旧 `StreamRuntime` 视觉后端仅在显式 `stream_compat=True` / `RIVULET_DESKTOP_STREAM_COMPAT=1` 时启用；共享 Core 原生默认路径未实机验证。
+
+### 桌面快捷方式（每版本自动指向最新构建）
+
+- 独立版构建输出到 `C://agents//rivulet-<版本号>//Rivulet//Rivulet.exe`；`Rivulet.exe --version` 输出 `rivulet.__version__`。
+- 桌面 `Rivulet.lnk` 指向 `%LOCALAPPDATA%\Rivulet\launcher\launch_latest.ps1 -ShowChat`，启动器扫描 `C://agents//rivulet-<x.y.z>` 并选择 `--version` 最高的可用程序；`locations.json` 的 `roots` 已包含 `C://agents`。
+- 因此每个新版本只需提升版本号并构建到对应 `rivulet-<版本号>` 目录，快捷方式即自动启动最新版；如需重建快捷方式，运行 `Rivulet.exe desktop --install-shortcut`。
+
 ## 1.5.3
 
 > 源码交付：仅完成静态源码与文档核对；未运行测试、实机回归、模型 preflight、技能试运行、桌面录制或科学实验。不宣称性能提升、泛化率或正式实验完成。保留既有测试、实验记录与历史数据，等待用户另行指示后验证。

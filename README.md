@@ -4,8 +4,8 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 
 ## 安装 Windows 版
 
-1. 打开 [Rivulet 1.5.3 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.5.3)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/Rivulet-1.5.3-Windows-x64.zip)。
-2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.5.3`。保留 `Rivulet` 文件夹中的 `_internal`。
+1. 打开 [Rivulet 1.5.4 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.5.4)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/Rivulet-1.5.4-Windows-x64.zip)。
+2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.5.4`。保留 `Rivulet` 文件夹中的 `_internal`。
 3. 双击 `Rivulet\Rivulet.exe` 启动独立版。首次使用时，在设置中填写模型地址、模型 ID 和 API Key。
 4. 如需桌面快捷方式，在解压目录的 PowerShell 中运行：
 
@@ -22,27 +22,27 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 1. 将 `RIVULET_EXE` 设置为实际的 EXE 路径。以下 PowerShell 命令将它保存为当前用户环境变量。请替换示例路径。
 
    ```powershell
-   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.5.3\Rivulet\Rivulet.exe", "User")
-   $env:RIVULET_EXE = "C:\Apps\rivulet-1.5.3\Rivulet\Rivulet.exe"
+   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.5.4\Rivulet\Rivulet.exe", "User")
+   $env:RIVULET_EXE = "C:\Apps\rivulet-1.5.4\Rivulet\Rivulet.exe"
    ```
 
 2. 在 DSH 的「添加插件」中粘贴下面的 GitHub 地址，点击安装并启用。
 
    ```text
-   https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/rivulet-cua-1.5.3.tgz
+   https://github.com/ruohuawang/rivulet/releases/download/v1.5.4/rivulet-cua-1.5.4.tgz
    ```
 
    也可以在新开的终端中运行：
 
    ```powershell
-   dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/rivulet-cua-1.5.3.tgz
+   dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.5.4/rivulet-cua-1.5.4.tgz
    dsh web
    ```
 
 3. 重启已运行的 DSH，使其读取新的环境变量。在 DSH 对话中输入 `/cua 打开浏览器，进入 Hugging Face`。任务的观察、工具调用和回复都显示在该 DSH 对话中。
 4. 点击桌面悬浮球可以向 DSH 发送文字。面板中选择目标对话。只有一个已打开的主对话时会自动选中；多个对话时请核对所选对话。
 
-插件启用后只启动悬浮球。独立版对话窗口由你手动启动。DSH 需要保持运行。独立版与 DSH 插件均为 1.5.3。插件通过 GitHub 附件分发，目前需要粘贴链接或选择下载的 `.tgz` 文件。
+插件启用后只启动悬浮球。独立版对话窗口由你手动启动。DSH 需要保持运行。独立版与 DSH 插件均为 1.5.4。插件通过 GitHub 附件分发，目前需要粘贴链接或选择下载的 `.tgz` 文件。
 
 ### 可靠执行与连续观察
 
@@ -62,7 +62,16 @@ DSH 插件与本地执行器之间保持一个持久 worker（JSONL stdio、协�
 
 原生「能力设置 → 电脑控制」提供窗口选择/授权、后台/前台模式、暂停/停止/恢复和当前能力路由展示；「示范学习」面板与 DSH 的 `rivulet_teach` 共用同一后端与技能库。详细工具映射、调用链与未完成项见 `CHANGELOG.md` 的 1.5.3 条目。
 
-> 注意：1.5.3 为源码交付，仅完成静态源码与文档核对，未运行测试、模型预检、实机回归或科学实验，不宣称性能提升或泛化率。等待用户另行指示后再开展验证。
+### 1.5.4 原生默认入口、浏览器集成、Teach 视频理解与生命周期静态整改
+
+- T1 原生默认入口：新增单一组合根 `rivulet/desktop/native_composition.py`，一次创建共享窗口提供器（常驻 helper）、`HostAuthorization` + `DesktopLease`、授权 UI 回调、共享 `SharedCuaService`、`BrowserSessionManager`、`TeachService`（已接入用户配置的图像模型）与共享技能库，并注入 `DesktopController`（`set_cua_adapter` / `submit`）和 `ChatService`。普通桌面任务默认走共享 Core（`cua_windows` → `cua_window_select` → `cua_observe` → `cua_action` → `cua_verify`），每个任务绑定独立 `HostScope` 并拥有独立取消信号；停止、关闭与任务切换会取消该任务作用域并只释放该任务拥有的授权、窗口、浏览器会话与观测。旧 `StreamRuntime` 仅在显式 `stream_compat=True`（或环境变量 `RIVULET_DESKTOP_STREAM_COMPAT=1`）时启用，未知状态不会自动回退或重放。
+- T2 浏览器产品集成：新增 `browser_session.py`（`BrowserSessionManager`、受控 Playwright 会话传输、显式 CDP 端点连接，拒绝通配/公网调试端口，不扫描端口）；`BrowserAdapter` 统一 `open/observe/find/dispatch/verify/release`，绑定实例/标签页/origin，导航使旧 token 失效，跨 origin 必须重新授权，派发后自动失效并重新观察；`SharedCuaService.browser_*` 与桌面动作共用同一回执、UNKNOWN 恢复与 lease 暂停状态机。原生 `cua_browser`、对话浏览器工具（`chat_browser.py`，仅使用用户配置的允许网站，无需 CDP 参数）与 DSH `rivulet_cua_browser` 共用该接口；无授权连接时返回明确中文指引。
+- T3 Teach 视频理解：`TeachService.interpret` / `interpret_trajectory` 按时间顺序分批（每批 1–3 帧）附带任务目标调用注入的解释器；原生 `ModelProviderInterpreter` 复用用户配置的图像模型（经 `EgressGuard`），DSH 侧使用宿主 Agent 并在 `allow_model_transfer=true` 时才传输帧。所有推断步骤强制 `needs_review=true`，只保留语义目标候选、参数候选、前后置条件、时间范围与证据帧，绝不编造 UIA AutomationId、窗口句柄、输入文本或桌面坐标；结果写入可编辑草稿（`needs_review`），模型缺失/失败/歧义时返回 `MANUAL_ANNOTATION_REQUIRED` 并保留人工标注路径。原生「示范学习」面板的草稿、保存与版本管理改用共享版本化技能库（`SkillRegistry`），新增「AI 理解视频」按钮（每次传输单独确认）。
+- T4 生命周期静态整改：`HostAuthorization.bind_page` 拒绝时不再覆盖授权文件；`SharedCuaService` 以任务作用域隔离授权、token、取消与原生观测，取消单个任务不再禁用其他任务；`action` 仅在 `UNKNOWN` 时保持 `DISPATCHED_UNKNOWN`，未派发/失败回执正确关闭；`RecoveryController` 重启后恢复持久化未决回执；`SkillExecutor` 每步刷新观测 token、未派发重试重新解析目标并返回 `next_step_index`；常驻 helper 停止后回收进程并丢弃未读取的 stderr 管道；浏览器/窗口释放区分自有（关闭）与借用（仅解除绑定）。
+- 配置方式：原生默认路径无需额外配置；显式兼容旧视觉后端可设 `stream_compat=True` 或 `RIVULET_DESKTOP_STREAM_COMPAT=1`；浏览器工具在「对话工具」中启用并填写允许的网站（`desktop/chat_browser.json`）；受控浏览器由系统已安装的 Playwright 启动，或由用户显式提供本地已授权 CDP 端点；Teach 视频理解使用「设置」中当前激活的图像模型；共享状态目录为 `%LOCALAPPDATA%\Rivulet\cua_core`（可用 `RIVULET_CUA_STATE_DIR` 覆盖）。
+- 桌面快捷方式：每次发布将独立版构建到 `C://agents//rivulet-<版本号>//Rivulet//Rivulet.exe`，桌面 `Rivulet.lnk` 指向版本选择启动器 `%LOCALAPPDATA%\Rivulet\launcher\launch_latest.ps1`，启动时自动选择 `C://agents//rivulet-*` 中 `--version` 最高的可用版本。新版本构建完成后无需重建快捷方式即可生效；若需修复快捷方式，运行 `Rivulet.exe desktop --install-shortcut`。
+
+> 注意：1.5.4 为源码交付，仅完成静态源码与文档核对，未运行测试、模型 preflight、实机回归、浏览器实机操作或科学实验，不宣称性能提升或泛化率。等待用户另行指示后再开展验证。
 
 ## 独立版使用
 

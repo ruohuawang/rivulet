@@ -197,7 +197,7 @@ export class WorkerClient {
     if (!frame || typeof frame !== 'object') return
     if (frame.type === 'hello' || frame.hello === true) {
       if (this.requireBackground && !frame.capabilities?.includes('background_windows')) {
-        this.cleanup(cuaError('WORKER_ERROR', 'Rivulet 1.5.3 background worker is required', {}, 'NOT_EXECUTED'))
+        this.cleanup(cuaError('WORKER_ERROR', 'Rivulet 1.5.4 background worker is required', {}, 'NOT_EXECUTED'))
         return
       }
       if (frame.version && String(frame.version) !== CORE_VERSION) {
@@ -625,14 +625,20 @@ export function apply(ctx, dependencies = {}) {
       action_spec: { type: 'object' },
     } }, 'route')
   registerManagement('rivulet_cua_browser',
-    'Explicitly authorize one browser instance/tab/origin and run unified DOM target/observe/dispatch/verify. Never opens a global debug port or reuses origin authorization.',
+    'Explicitly authorize one browser instance/tab/origin and run unified DOM open/observe/find/action/verify/release. Reuses an authorized controlled session when available; never opens a global debug port or reuses origin authorization across tabs/origins.',
     { type: 'object', additionalProperties: false, required: ['action'], properties: {
-      action: { type: 'string', enum: ['authorize', 'target', 'observe', 'dispatch', 'verify'] },
+      action: { type: 'string', enum: ['open', 'authorize', 'observe', 'find', 'target', 'dispatch',
+        'click', 'fill', 'navigate', 'scroll', 'verify', 'release', 'guidance', 'capabilities'] },
       instance_id: { type: 'string' }, tab_id: { type: 'string' },
       origin: { type: 'string' }, url: { type: 'string' }, cdp_endpoint: { type: 'string' },
+      session_id: { type: 'string' }, engine: { type: 'string', enum: ['firefox', 'chromium'] },
+      launch: { type: 'boolean' }, goal: { type: 'string' },
       allowed_origins: { type: 'array', items: { type: 'string' } },
-      selector: { type: 'string' }, target: { type: 'object' },
+      selector: { type: 'string' }, target: { type: 'object' }, semantic_target: { type: 'object' },
       params: { type: 'object' }, expectation: { type: 'object' },
+      observation_token: { type: 'string' }, previous_action_id: { type: 'string' },
+      verifier: { type: 'string' }, include_image: { type: 'boolean' },
+      mode: { type: 'string', enum: ['semantic', 'region', 'full'] },
     } }, 'browser')
 
   registerManagement('rivulet_cua_lease',
@@ -655,6 +661,7 @@ export function apply(ctx, dependencies = {}) {
         'ordered_image_batch', 'extract_skill',
         'teach_start', 'teach_pause', 'teach_resume', 'teach_stop', 'teach_cancel',
         'teach_import_video', 'teach_get_frames', 'teach_annotate', 'teach_extract',
+        'teach_interpret', 'teach_interpret_trajectory',
         'teach_edit', 'teach_register', 'teach_history', 'teach_open_panel'] },
       window_hwnd: { type: 'integer', description: 'Selected window handle for native recording.' },
       goal: { type: 'string' }, video_path: { type: 'string' },

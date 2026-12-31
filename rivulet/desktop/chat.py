@@ -652,11 +652,13 @@ class ChatService:
     """The application owns one model run; UI receives events, never owns a worker."""
 
     def __init__(self, store: ChatStore, *, client_factory=None, computer=None,
-                 cua_adapter=None):
+                 cua_adapter=None, cua_composition=None):
         self.store = store
         self.client_factory = client_factory
         self.computer = computer
-        self.cua_adapter = cua_adapter
+        self.cua_composition = cua_composition
+        self.cua_adapter = cua_adapter or (cua_composition.adapter
+                                           if cua_composition is not None else None)
         self._lock = threading.RLock()
         self._active: ChatRun | None = None
         self._shutting_down = False
@@ -832,6 +834,8 @@ class ChatService:
         rid = run.id
         partial: list[str] = []
         usage_total = UsageAccumulator()
+        chat_scopes: list = []
+        browser_tools = None
         try:
             cid, text, _, uid = self.store.request_input(rid)
             raw_event("user_message", content=text, message_id=uid)
@@ -912,14 +916,38 @@ class ChatService:
                          "required": ["goal"], "additionalProperties": False}, computer_task)
                     adapter = self.cua_adapter or getattr(self.computer, "cua_adapter", None)
                     core_tools: set[str] = set()
+                    scoped = None
                     if adapter is not None:
                         from rivulet.desktop.native_adapter import register_native_cua_tools
                         scoped = adapter.with_scope(conversation_id=run.cid, run_id=rid,
                                                     cancel=run.cancel.is_set)
                         core_tools = set(register_native_cua_tools(registry, scoped))
+                        service = getattr(scoped, "service", None)
+                        if service is not None and hasattr(service, "bind_cancel"):
+                            service.bind_cancel(scoped.scope, run.cancel.is_set)
+                            chat_scopes.append(scoped.scope)
+                        # Opt-in browser tools share the same Core browser state
+                        # machine; configured origins need no CDP parameters.
+                        try:
+                            from rivulet.desktop.chat_browser import (
+                                ChatBrowserTools, load_settings,
+                            )
+                            browser_settings = load_settings()
+                        except Exception:
+                            browser_settings = {}
+                        if browser_settings.get("enabled"):
+                            browser_tools = ChatBrowserTools(
+                                browser_settings, rid, run.cancel,
+                                cua_adapter=scoped, goal=text)
+                            core_tools |= set(browser_tools.register(registry))
+                    browser_hint = (
+                        "已启用浏览器工具：browser_navigate/read/click/fill/scroll 直接使用用户配置的"
+                        "允许网站，无需 CDP 参数；未授权或不可用时会返回明确指引，请如实转告用户。"
+                        if browser_tools is not None else "")
                     loop = AgentLoop(llm.client, system_prompt=(
                         "你是 Rivulet 对话助手。普通问答直接回答。用户要求实际操作电脑或访问网站时，"
-                        "调用 computer_task，goal 原样使用用户本轮请求，保留原始完成条件。浏览器由视觉代理用键鼠操作。"
+                        "调用 computer_task，goal 原样使用用户本轮请求，保留原始完成条件。"
+                        "浏览器由视觉代理用键鼠操作。" + browser_hint +
                         "用户附有本地文件且需要读取时，调用 computer_task 访问附件。"
                         "遵守工具返回的真实状态，未完成或未验证时如实说明。"
                         "仅当工具明确返回 retry_safe=true、dispatched=false 时，"
@@ -974,6 +1002,19 @@ class ChatService:
                 error_code=type(exc).__name__, error_message=str(exc), usage=usage_total.result())
             raise
         finally:
+            if browser_tools is not None:
+                try:
+                    browser_tools.close()
+                except Exception:
+                    pass
+            for scope in chat_scopes:
+                try:
+                    adapter = self.cua_adapter or getattr(self.computer, "cua_adapter", None)
+                    service = getattr(adapter, "service", None)
+                    if service is not None:
+                        service.release_scope(scope)
+                except Exception:
+                    pass
             if guard is not None:
                 guard.close()
             with self._lock:

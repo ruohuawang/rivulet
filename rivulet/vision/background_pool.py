@@ -66,6 +66,10 @@ class PersistentHelperPool:
                 process.kill()
             except OSError:
                 pass
+        try:
+            process.wait(timeout=2)
+        except Exception:
+            pass
         for name in ("stdin", "stdout", "stderr"):
             cls._close_stream(getattr(process, name, None))
 
@@ -82,8 +86,11 @@ class PersistentHelperPool:
         command, env, flags = self._spawn_spec()
         spawn_start = time.monotonic_ns()
         try:
+            # stderr is diagnostics only (responses arrive as JSON on stdout).
+            # An unread stderr PIPE could fill its buffer and deadlock the helper,
+            # so it is discarded instead of piped.
             process = subprocess.Popen(command, stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                        creationflags=flags, env=env)
         except OSError as exc:
             raise BackgroundError("WORKER_ERROR", str(exc)) from exc

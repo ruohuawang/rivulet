@@ -77,10 +77,21 @@ class ObservationService:
                 scope: Optional[HostScope] = None,
                 route: str = "unsupported", reason_code: str = "OK",
                 receipt_status: str = "VERIFIED",
-                elapsed_ms: float = 0.0) -> dict:
-        """Publish a provider observation as a scoped token + optional image."""
+                elapsed_ms: float = 0.0,
+                native_sink: Optional[Callable[[Any], None]] = None) -> dict:
+        """Publish a provider observation as a scoped token + optional image.
+
+        ``native_sink`` receives the provider-native observation object so
+        postcondition verifiers never have to reconstruct it from the
+        wire-safe payload dict.
+        """
         started = time.monotonic_ns()
         request = request or ObservationRequest()
+        if native_sink is not None and observation is not None:
+            try:
+                native_sink(observation)
+            except Exception:
+                pass
         frame = getattr(observation, "frame", None)
         window = dict(getattr(observation, "window", {}) or {})
         mode = str(getattr(observation, "mode", request.mode) or "semantic")
@@ -129,10 +140,13 @@ class ObservationService:
 
     def observe(self, scope: HostScope, window: dict,
                 request: ObservationRequest, *, route: str = "unsupported",
-                reason_code: str = "OK", cancelled: Optional[Callable[[], bool]] = None) -> dict:
+                reason_code: str = "OK", cancelled: Optional[Callable[[], bool]] = None,
+                native_sink: Optional[Callable[[Any], None]] = None) -> dict:
         """Capture one observation using the explicitly requested mode."""
         if self.provider is None:
             raise CoreError("CAPABILITY_UNAVAILABLE", "No observation provider is configured")
+        if cancelled is not None and cancelled():
+            raise CoreError("CANCELLED", "Cancelled")
         mode = request.mode
         if request.requires_image and mode == "semantic":
             # Visual localization / screenshot / include_image explicitly asks
@@ -156,13 +170,14 @@ class ObservationService:
             mode=mode, include_image=request.include_image,
             screenshot=request.screenshot, visual_localization=request.visual_localization,
             region=request.region), scope=scope, route=route, reason_code=reason_code,
-            receipt_status="VERIFIED")
+            receipt_status="VERIFIED", native_sink=native_sink)
 
     def wait_for_change(self, scope: HostScope, window: dict, *,
                         timeout_s: float = 5.0, threshold: float = 0.01,
                         baseline: Any = None, baseline_token: str = "",
                         request: Optional[ObservationRequest] = None,
-                        cancelled: Optional[Callable[[], bool]] = None) -> dict:
+                        cancelled: Optional[Callable[[], bool]] = None,
+                        native_sink: Optional[Callable[[Any], None]] = None) -> dict:
         """Compare against a real same-scope visual baseline; never diff None."""
         visual_request = ObservationRequest(
             mode="region" if (request and request.region) else "full",
@@ -177,7 +192,7 @@ class ObservationService:
             baseline_payload = self.publish(
                 baseline, request=visual_request, scope=scope,
                 route="full" if visual_request.mode == "full" else "region",
-                reason_code="OK", receipt_status="VERIFIED")
+                reason_code="OK", receipt_status="VERIFIED", native_sink=native_sink)
         else:
             baseline_payload = None
         base_frame = getattr(baseline, "frame", None)
@@ -197,7 +212,7 @@ class ObservationService:
             if diff >= threshold and diff > 0:
                 payload = self.publish(observed, request=visual_request, scope=scope,
                                        route=visual_request.mode, reason_code="OK",
-                                       receipt_status="VERIFIED")
+                                       receipt_status="VERIFIED", native_sink=native_sink)
                 return {"status": "VERIFIED", "changed": True, "diff": diff,
                         "observation": payload, "baseline_token": baseline_token}
             self.sleep(min(0.2, max(0.0, deadline - time.monotonic())))

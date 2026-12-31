@@ -18,8 +18,21 @@ from rivulet.integrations.hybrid.contracts import CoreError, HostScope, _strip_s
 
 __all__ = [
     "CAPTURE_LIMITS", "DemonstrationInterpreter", "ModelProviderInterpreter",
-    "HostAgentInterpreter", "TeachService",
+    "HostAgentInterpreter", "TeachService", "sanitize_interpreted_steps",
+    "steps_to_annotations", "INTERPRET_ACTIONS",
 ]
+
+INTERPRET_ACTIONS = frozenset(("click", "right_click", "double_click", "type",
+                               "scroll", "key", "verify"))
+# Fields a video interpreter may never supply as real control identity/input.
+_FORBIDDEN_STEP_KEYS = frozenset((
+    "automation_id", "automationId", "element_id", "element_ref", "hwnd", "pid",
+    "window_handle", "x", "y", "x1", "y1", "x2", "y2", "coordinates", "point",
+    "mouse_x", "mouse_y", "cursor", "raw_text", "typed_text", "input_value",
+))
+_TARGET_KEYS = ("name", "role", "control_type", "text", "tag", "description")
+_MAX_TEXT = 200
+_MAX_STEPS_PER_BATCH = 20
 
 CAPTURE_LIMITS = {
     "max_duration_s": 600.0,
@@ -31,6 +44,164 @@ CAPTURE_LIMITS = {
     "max_samples": 120,
     "min_frame_interval_s": 0.2,
 }
+
+
+def _clean_text(value: Any) -> str:
+    return str(value if value is not None else "").strip()[:_MAX_TEXT]
+
+
+def _clean_target(raw: Any) -> dict:
+    """Keep only semantic target candidates; never UIA IDs, handles or coordinates."""
+    out: dict = {}
+    if isinstance(raw, str):
+        text = _clean_text(raw)
+        return {"name": text} if text else {}
+    if not isinstance(raw, dict):
+        return {}
+    for key in _TARGET_KEYS:
+        value = raw.get(key)
+        if isinstance(value, (str, int, float)) and str(value).strip():
+            out[key] = _clean_text(value)
+    return out
+
+
+def _clean_target_list(raw: Any) -> list[dict]:
+    items = raw if isinstance(raw, list) else []
+    cleaned = []
+    for item in items[:_MAX_STEPS_PER_BATCH]:
+        target = _clean_target(item)
+        if target:
+            cleaned.append(target)
+    return cleaned
+
+
+def _clean_str_list(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    return [_clean_text(x) for x in raw[:10] if _clean_text(x)]
+
+
+def sanitize_interpreted_steps(steps: Any, *, frame_indices: Optional[list[int]] = None,
+                               source: str = "video_interpreter") -> list[dict]:
+    """Normalize model/agent steps for video demonstrations.
+
+    Guarantees: no fabricated UIA AutomationId/window handles/coordinates or
+    literal input text; every step keeps ``needs_review=True``; text/keys the
+    model suggests become ``parameter_candidates`` rather than real input.
+    """
+    result: list[dict] = []
+    default_indices = [i for i in (frame_indices or []) if isinstance(i, int)]
+    for raw in (steps if isinstance(steps, list) else [])[:_MAX_STEPS_PER_BATCH]:
+        if not isinstance(raw, dict):
+            continue
+        action = str(raw.get("action") or "").strip().lower()
+        if action not in INTERPRET_ACTIONS:
+            continue
+        params: dict = {}
+        candidates: dict = {}
+        raw_params = raw.get("params") if isinstance(raw.get("params"), dict) else {}
+        if action in ("click", "right_click", "double_click", "scroll"):
+            clicks = raw_params.get("clicks")
+            if isinstance(clicks, (int, float)) and not isinstance(clicks, bool):
+                clicks = int(max(-20, min(20, clicks)))
+                if clicks:
+                    params["clicks"] = clicks
+            button = str(raw_params.get("button") or "").strip().lower()
+            if button in ("left", "right", "middle"):
+                params["button"] = button
+        if action == "type":
+            # Real typed content can never be read from pixels; require a parameter.
+            params["text"] = "{input_value}"
+            for key in ("text", "value", "input_text", "raw_text"):
+                value = raw_params.get(key) or raw.get(key)
+                if value not in (None, ""):
+                    candidates["text"] = _clean_text(value)
+        if action == "key":
+            keys = raw_params.get("keys") or raw.get("keys")
+            if keys not in (None, "", []):
+                candidates["keys"] = keys if isinstance(keys, list) else [_clean_text(keys)]
+        raw_candidates = raw.get("parameter_candidates")
+        if isinstance(raw_candidates, dict):
+            for key, value in raw_candidates.items():
+                if str(key) in _FORBIDDEN_STEP_KEYS:
+                    continue
+                if isinstance(value, (str, int, float, bool)):
+                    candidates[str(key)[:64]] = (_clean_text(value)
+                                                 if isinstance(value, str) else value)
+        target = _clean_target(raw.get("target") or raw.get("semantic_target"))
+        target_candidates = _clean_target_list(
+            raw.get("target_candidates") or raw.get("alternatives"))
+        if target and not target_candidates:
+            target_candidates = [dict(target)]
+        evidence = raw.get("evidence_frames") or raw.get("evidence") or []
+        indices: list[int] = []
+        for item in evidence if isinstance(evidence, list) else []:
+            if isinstance(item, int) and not isinstance(item, bool):
+                indices.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("frame_index"), int):
+                indices.append(item["frame_index"])
+        if not indices:
+            indices = list(default_indices)
+        time_range = raw.get("time_range")
+        if not (isinstance(time_range, list) and len(time_range) == 2
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                        for v in time_range)):
+            time_range = [float(i) for i in indices[:1]] * 2 if indices else []
+        try:
+            confidence = float(raw.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            confidence = 0.5
+        confidence = max(0.0, min(1.0, confidence))
+        result.append({
+            "action": action,
+            "target": target,
+            "target_candidates": target_candidates,
+            "params": params,
+            "parameter_candidates": candidates,
+            "preconditions": _clean_str_list(raw.get("preconditions")),
+            "postconditions": _clean_str_list(raw.get("postconditions")),
+            "time_range": time_range,
+            "evidence_frames": indices,
+            "confidence": confidence,
+            "needs_review": True,
+            "source": source,
+            "observed": False,
+        })
+    return result
+
+
+def steps_to_annotations(steps: list[dict]) -> list[dict]:
+    """Convert sanitized interpreted steps into editable draft annotations."""
+    annotations: list[dict] = []
+    for step in steps if isinstance(steps, list) else []:
+        if not isinstance(step, dict):
+            continue
+        target = step.get("target") if isinstance(step.get("target"), dict) else {}
+        frames = step.get("evidence_frames") or []
+        ts = float(frames[0]) if frames else float((step.get("time_range") or [0])[0] or 0)
+        evidence = [{"kind": "video_frame", "frame_index": i, "ts": float(i)}
+                    for i in frames if isinstance(i, (int, float))]
+        annotations.append({
+            "action": step.get("action", "click"),
+            "ts": ts,
+            "params": dict(step.get("params") or {}),
+            "uia": {"name": str(target.get("name") or ""), "automation_id": "",
+                    "control_type": str(target.get("role") or target.get("control_type") or "")},
+            "window": {"window_title": ""},
+            "observed": False,
+            "confidence": float(step.get("confidence", 0.5) or 0.5),
+            "evidence": evidence or [{"kind": "video_frame", "ts": ts}],
+            "needs_review": True,
+            "inferred": True,
+            "parameter_candidates": dict(step.get("parameter_candidates") or {}),
+            "target_candidates": list(step.get("target_candidates") or []),
+            "preconditions": list(step.get("preconditions") or []),
+            "postconditions": list(step.get("postconditions") or []),
+            "source": str(step.get("source") or "video_interpreter"),
+        })
+    return annotations
 
 
 class DemonstrationInterpreter:
@@ -68,13 +239,11 @@ class ModelProviderInterpreter(DemonstrationInterpreter):
         if not isinstance(out, dict):
             return {"steps": [], "needs_review": True,
                     "reason": "Interpreter returned no structured steps"}
-        steps = list(out.get("steps") or [])
-        for step in steps:
-            if isinstance(step, dict):
-                step.setdefault("needs_review", True)
-                step.setdefault("evidence", "video_frame_group")
-        return {"steps": steps, "needs_review": bool(out.get("needs_review", True)),
-                "reason": out.get("reason", "")}
+        steps = sanitize_interpreted_steps(out.get("steps"), source="model_provider")
+        reason = str(out.get("reason") or "")
+        if not steps and not reason:
+            reason = "Interpreter returned no usable steps"
+        return {"steps": steps, "needs_review": True, "reason": reason}
 
 
 class HostAgentInterpreter(DemonstrationInterpreter):
@@ -87,10 +256,16 @@ class HostAgentInterpreter(DemonstrationInterpreter):
                   *, goal: str = "", cancel: Optional[Callable[[], bool]] = None) -> dict:
         if cancel and cancel():
             raise CoreError("CANCELLED", "Cancelled")
-        return ModelProviderInterpreter._normalize(self.agent_callback({
+        normalized = ModelProviderInterpreter._normalize(self.agent_callback({
             "goal": goal, "ordered_frames": ordered_frames,
+            "frames": ordered_frames,
             "events": list(events or []), "allow_model_transfer": False,
         }))
+        for step in normalized.get("steps") or []:
+            if isinstance(step, dict):
+                step["source"] = "host_agent"
+                step["needs_review"] = True
+        return normalized
 
 
 class TeachService:
@@ -236,14 +411,99 @@ class TeachService:
         self._operation("teach_annotate", scope=scope, status="DONE")
         return out
 
+    @staticmethod
+    def _ordered_frames(ordered_frames: Any) -> list[dict]:
+        frames = [dict(f) for f in (ordered_frames or []) if isinstance(f, dict)]
+        return sorted(frames, key=lambda f: float(
+            f.get("source_ts", f.get("ts", 0.0)) or 0.0))
+
+    @staticmethod
+    def _frame_index(frame: dict, position: int) -> int:
+        value = frame.get("frame_index", frame.get("index"))
+        return int(value) if isinstance(value, int) and not isinstance(value, bool) else position
+
     def interpret(self, ordered_frames: list[dict], *, events: Optional[list[dict]] = None,
                   goal: str = "", allow_model_transfer: bool = False,
-                  cancel: Optional[Callable[[], bool]] = None) -> dict:
-        """Interpret ordered frame groups only when the user permits model transfer."""
+                  cancel: Optional[Callable[[], bool]] = None,
+                  batch_size: int = 3, scope: Optional[HostScope] = None) -> dict:
+        """Interpret ordered frame groups in chronological batches.
+
+        Only runs when the user permits model transfer and an interpreter is
+        injected; otherwise returns ``MANUAL_ANNOTATION_REQUIRED`` so the
+        manual annotation path stays available. Results are always editable
+        draft steps with ``needs_review=True`` and never contain fabricated
+        UIA IDs, input text or desktop coordinates.
+        """
         if not allow_model_transfer or self.interpreter is None:
             return {"steps": [], "needs_review": True, "status": "MANUAL_ANNOTATION_REQUIRED",
                     "reason": "No model transfer consent or no interpreter; annotate manually"}
-        return self.interpreter.interpret(ordered_frames, events, goal=goal, cancel=cancel)
+        frames = self._ordered_frames(ordered_frames)
+        if not frames:
+            return {"steps": [], "needs_review": True, "status": "MANUAL_ANNOTATION_REQUIRED",
+                    "reason": "No ordered frames are available for interpretation"}
+        size = max(1, min(3, int(batch_size or 3)))
+        all_steps: list[dict] = []
+        batch_count = 0
+        reason = ""
+        for offset in range(0, len(frames), size):
+            if cancel and cancel():
+                raise CoreError("CANCELLED", "Cancelled")
+            batch = frames[offset:offset + size]
+            indices = [self._frame_index(f, offset + i) for i, f in enumerate(batch)]
+            batch_count += 1
+            try:
+                result = self.interpreter.interpret(batch, events, goal=goal, cancel=cancel)
+            except CoreError as exc:
+                if exc.code == "CANCELLED":
+                    raise
+                reason = f"batch {batch_count} failed: {exc.message}"
+                return {"steps": all_steps, "needs_review": True,
+                        "status": "MANUAL_ANNOTATION_REQUIRED", "reason": reason,
+                        "batches": batch_count, "frame_count": len(frames)}
+            except Exception as exc:
+                reason = f"batch {batch_count} failed: {exc}"
+                return {"steps": all_steps, "needs_review": True,
+                        "status": "MANUAL_ANNOTATION_REQUIRED", "reason": reason,
+                        "batches": batch_count, "frame_count": len(frames)}
+            raw_steps = result.get("steps") if isinstance(result, dict) else []
+            source = "video_interpreter"
+            if isinstance(raw_steps, list) and raw_steps and isinstance(raw_steps[0], dict):
+                source = str(raw_steps[0].get("source") or "video_interpreter")
+            cleaned = sanitize_interpreted_steps(raw_steps, frame_indices=indices, source=source)
+            for step in cleaned:
+                step["batch"] = batch_count
+                step["frame_indices"] = indices
+                if not step.get("time_range") and indices:
+                    ts = [float(f.get("source_ts", f.get("ts", 0.0)) or 0.0) for f in batch]
+                    step["time_range"] = [min(ts), max(ts)]
+            all_steps.extend(cleaned)
+            if isinstance(result, dict) and result.get("reason"):
+                reason = str(result.get("reason"))
+        status = "INTERPRETED_DRAFT" if all_steps else "MANUAL_ANNOTATION_REQUIRED"
+        if not all_steps and not reason:
+            reason = "Interpreter returned no usable steps; annotate manually"
+        out = {"steps": all_steps, "needs_review": True, "status": status,
+               "reason": reason, "batches": batch_count, "frame_count": len(frames),
+               "goal": str(goal or "")}
+        if scope is not None:
+            self._operation("teach_interpret", scope=scope, progress=1.0,
+                            status="DONE" if all_steps else "NEEDS_REVIEW",
+                            details={"steps": len(all_steps), "batches": batch_count})
+        return out
+
+    def interpret_trajectory(self, trajectory: dict, *, scope: HostScope, goal: str = "",
+                             allow_model_transfer: bool = False,
+                             cancel: Optional[Callable[[], bool]] = None) -> dict:
+        """Interpret a video trajectory and return draft-ready annotations."""
+        teach = self._teach()
+        trajectory = dict(trajectory or {})
+        frames = teach.ordered_image_batch(trajectory)
+        result = self.interpret(frames, goal=goal or str(trajectory.get("goal") or ""),
+                                allow_model_transfer=allow_model_transfer,
+                                cancel=cancel, scope=scope)
+        annotations = steps_to_annotations(result.get("steps") or [])
+        result["annotations"] = annotations
+        return result
 
     def extract(self, trajectory: dict, *, skill_id: str, goal: str,
                 parameters: Optional[dict] = None, version: int = 1) -> dict:

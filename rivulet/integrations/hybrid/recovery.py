@@ -109,6 +109,43 @@ class RecoveryController:
         self.clock = clock
         self._pending: dict[str, PendingReceipt] = {}
         self._journal_path = self.state_dir / "pending_receipts.json"
+        self._load_persisted()
+
+    def _load_persisted(self) -> None:
+        """Reload durable UNKNOWN receipts so a restart never forgets a
+        possibly-dispatched action (which would otherwise allow a replay)."""
+        try:
+            raw = json.loads(self._journal_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        for key, row in list(raw.items())[:200]:
+            if not isinstance(row, dict):
+                continue
+            try:
+                scope_row = row.get("scope") or {}
+                scope = HostScope(host=str(scope_row.get("host") or ""),
+                                  conversation_id=str(scope_row.get("conversation_id") or ""),
+                                  run_id=str(scope_row.get("run_id") or ""))
+                record = PendingReceipt(
+                    action_id=str(row.get("action_id") or ""), scope=scope,
+                    window_identity=list(row.get("window_identity") or []),
+                    fingerprint=str(row.get("fingerprint") or ""),
+                    lifecycle=str(row.get("lifecycle") or "UNDISPATCHED"),
+                    dispatched=bool(row.get("dispatched")),
+                    attempts=int(row.get("attempts") or 0),
+                    created_at=float(row.get("created_at") or 0),
+                    updated_at=float(row.get("updated_at") or 0),
+                    route=str(row.get("route") or "unsupported"),
+                    reason_code=str(row.get("reason_code") or ""),
+                    verification=dict(row.get("verification") or {}),
+                    recovery_count=int(row.get("recovery_count") or 0),
+                    error=str(row.get("error") or ""))
+            except (TypeError, ValueError):
+                continue
+            if record.action_id:
+                self._pending[self._key(scope, record.action_id)] = record
 
     @staticmethod
     def _key(scope: HostScope, action_id: str) -> str:
@@ -242,9 +279,10 @@ class RecoveryController:
             return False
 
     def _persist(self) -> None:
+        rows = list(self._pending.values())[-200:]
         with atomic_json_transaction(self._journal_path, default={}) as box:
-            box["data"] = {k: record.to_log_dict()
-                           for k, record in list(self._pending.items())[:200]}
+            box["data"] = {self._key(record.scope, record.action_id): record.to_log_dict()
+                           for record in rows}
             box["dirty"] = True
 
     def close(self) -> None:

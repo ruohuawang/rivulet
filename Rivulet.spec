@@ -1,5 +1,26 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+import sys
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_data_files
+
+# Conda-forge Python loads C-extension dependencies (expat, sqlite3, bz2, lzma,
+# libffi, zlib) from <prefix>/Library/bin, which is not on PATH when the build
+# runs from a venv. Ship them explicitly so the frozen app starts.
+def _runtime_dlls():
+    names = ('libexpat.dll', 'sqlite3.dll', 'libbz2.dll', 'liblzma.dll',
+             'ffi-8.dll', 'ffi-7.dll', 'zlib1.dll')
+    out = []
+    seen = set()
+    for prefix in (sys.base_prefix, sys.prefix):
+        lib_bin = Path(prefix) / 'Library' / 'bin'
+        for name in names:
+            cand = lib_bin / name
+            if cand.is_file() and name not in seen:
+                seen.add(name)
+                out.append((str(cand), '.'))
+    return out
 
 # UI Automation's generated typelib wrapper depends on the Windows SDK and
 # comtypes version on the build machine. Generate and collect that wrapper.
@@ -25,7 +46,7 @@ datas += [
 a = Analysis(
     ['scripts/windows_entry.py'],
     pathex=[],
-    binaries=[],
+    binaries=_runtime_dlls(),
     datas=datas,
     hiddenimports=[
         'rivulet.stream.daemon_main', 'rivulet.desktop.app', 'rivulet.canvas.manager',

@@ -56,8 +56,9 @@
 
 ### 桌面快捷方式（每版本自动指向最新构建）
 
-- 独立版构建输出到 `C://agents//rivulet-<版本号>//Rivulet//Rivulet.exe`；`Rivulet.exe --version` 输出 `rivulet.__version__`。
-- 桌面 `Rivulet.lnk` 指向 `%LOCALAPPDATA%\Rivulet\launcher\launch_latest.ps1 -ShowChat`，启动器扫描 `C://agents//rivulet-<x.y.z>` 并选择 `--version` 最高的可用程序；`locations.json` 的 `roots` 已包含 `C://agents`。
+- 独立版构建输出到 `C:\agents\rivulet-<版本号>\Rivulet\Rivulet.exe`；`Rivulet.exe --version` 输出 `rivulet.__version__`。
+- 桌面 `Rivulet.lnk` 指向 `%LOCALAPPDATA%\Rivulet\launcher\launch_latest.ps1 -ShowChat`，启动器扫描 `C:\agents\rivulet-<x.y.z>` 并选择 `--version` 最高的可用程序；`locations.json` 的 `roots` 已包含 `C:\agents`。
+- `Rivulet.spec` 显式打包 conda-forge Python 的运行时 DLL（`libexpat.dll`、`sqlite3.dll`、`libbz2.dll`、`liblzma.dll`、`ffi-8.dll`、`zlib1.dll`），修复在 venv 中构建时冻结版启动缺 `pyexpat` 依赖 DLL 的问题。
 - 因此每个新版本只需提升版本号并构建到对应 `rivulet-<版本号>` 目录，快捷方式即自动启动最新版；如需重建快捷方式，运行 `Rivulet.exe desktop --install-shortcut`。
 
 ## 1.5.3

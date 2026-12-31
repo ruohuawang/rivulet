@@ -32,6 +32,16 @@ from rivulet.integrations.hybrid.contracts import HostScope
 from rivulet.integrations.hybrid.service import SharedCuaService
 from rivulet.integrations.hybrid.teach import ModelProviderInterpreter, TeachService
 
+
+def native_control_consent(window: dict, purpose: str = "control") -> bool:
+    """Honor the live desktop CUA preference for ordinary native control."""
+    if purpose == "control":
+        from rivulet.cua_preferences import read_cua_preferences
+        from rivulet.paths import resolve_workspace_dir
+        if read_cua_preferences(resolve_workspace_dir()).get("auto_approve") is True:
+            return True
+    return request_desktop_consent(window, purpose)
+
 __all__ = [
     "NativeCuaComposition", "build_native_composition",
     "get_native_composition", "reset_native_composition",
@@ -118,7 +128,7 @@ class NativeCuaComposition:
                  clock: Callable[[], float] = time.time):
         self.state_dir = Path(state_dir) if state_dir is not None else controlled_state_dir()
         self.clock = clock
-        self.consent = consent or request_desktop_consent
+        self.consent = consent or native_control_consent
         self.lease = lease or DesktopLease(self.state_dir / "native_lease.json", clock=clock)
         if provider is None:
             from rivulet.vision.background import BackgroundDesktop
@@ -140,7 +150,7 @@ class NativeCuaComposition:
             base_dir=self.state_dir,
             interpreter=interpreter if interpreter is not None
             else ModelProviderInterpreter(native_model_provider),
-            consent=teach_consent or self.consent, clock=clock)
+            consent=teach_consent or consent or request_desktop_consent, clock=clock)
         self.service = SharedCuaService(
             provider=provider, authorization=authorization,
             browser_manager=self.browser_manager, teach=self.teach,

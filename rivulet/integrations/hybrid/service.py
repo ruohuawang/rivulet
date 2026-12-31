@@ -442,11 +442,15 @@ class SharedCuaService:
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except BackgroundError as exc:
             code = exc.code if exc.code in ("TIMEOUT", "CANCELLED", "STALE_OBSERVATION",
-                                            "BLOCKED_POLICY", "NO_DESKTOP") else "WORKER_ERROR"
+                                            "BLOCKED_POLICY", "NO_DESKTOP",
+                                            "INVALID_PARAMETERS") else "WORKER_ERROR"
+            if exc.code == "SENSITIVE_MASK_INCOMPLETE":
+                code = "CAPABILITY_UNAVAILABLE"
             return self._receipt(status="CANCELLED" if code == "CANCELLED" else "FAILED",
                                  code=code, error=str(exc),
                                  reason_code="CANCELLED" if code == "CANCELLED" else "CAPABILITY_UNAVAILABLE",
-                                 details={"stage": "window_observation", "dispatched": exc.dispatched},
+                                 details={"stage": "window_observation", "backend_code": exc.code,
+                                          "dispatched": exc.dispatched},
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except Exception as exc:
             return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),

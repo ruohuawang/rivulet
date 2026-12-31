@@ -58,8 +58,11 @@ Additional real-stack fixes made during live experiments (all `implemented` / `t
   cancel/UNKNOWN, T4 pool, oracle-resolution tests).
 - `node --test plugins/rivulet-cua/bridge.test.js`: **16 passed**.
 
-### 4.2 T4 paired helper ablation (`measured`, `results/local_stack_final/manifest.json`)
-8 iterations × 2 modes × (semantic + full) = 16 timed observations per mode on the real Chrome window:
+### 4.2 T4 helper ablation — stage diagnosis (`measured`, `results/local_stack_final/manifest.json`)
+8 iterations × 2 modes × (semantic + full) = 16 timed observations per mode on the real Chrome window.
+**The 1.5.1 manifest retained only per-stage p50/p95, not raw paired samples.** Stage segments are
+nested/overlapping, so the table below is a **stage-cost diagnostic**, not an end-to-end latency
+distribution, and the −56.6% is the reduction of the *sum of stage p50s* (no paired CI):
 
 | Segment (ms) | one-shot p50 | one-shot p95 | persistent p50 | persistent p95 | Δ p50 |
 |---|---:|---:|---:|---:|---:|
@@ -67,26 +70,37 @@ Additional real-stack fixes made during live experiments (all `implemented` / `t
 | `uia_walk` | 202.85 | 233.84 | 115.90 | 193.61 | −42.8% |
 | `capture` | 30.21 | 81.87 | 31.69 | 74.38 | +4.9% |
 | `encode` | 8.76 | 21.68 | 2.07 | 18.22 | −76.4% |
-| **sum (local observe)** | **888.95** | — | **385.72** | — | **−56.6%** |
+| **sum of stage p50 (diagnostic only)** | **888.95** | — | **385.72** | — | **−56.6% (descriptive)** |
 
-Trigger condition (T4): `helper_spawn_ipc + uia_walk` = **95.6%** of one-shot local latency
-(>30% threshold), so the recyclable persistent helper condition was met and implemented.
+Trigger condition (T4, stage diagnostic): `helper_spawn_ipc + uia_walk` = **95.6%** of the
+one-shot local-observe stage-p50 sum (>30% threshold), so the recyclable persistent helper
+condition was met and implemented. From 1.5.2 onward `benchmark_helper_modes()` persists raw
+per-observation rows and paired bootstrap CIs in `manifest.json`.
 
-### 4.3 Real-stack validation by strategy (`measured`, `results/local_stack_final/`)
-32 runs, overall oracle success **21/32 = 0.656**, p50 completion 2.002 s, p95 23.129 s,
-0 timeouts, 0 undispatched `LEASE_HELD`, 0 `POSTCONDITION_FAILED`.
+### 4.3 LocalPlanner stack validation by strategy (`measured`, `results/local_stack_final/`)
+**This is LocalPlanner stack validation only, not model-driven E1 accuracy.** 32 runs
+(8 tasks × 4 strategies × 1 repeat), overall oracle success **21/32 = 0.656**,
+per-run end-to-end wall-clock p50 **2.002 s**, p95 **23.129 s** (all runs, including
+failures; success-only p50 2.167 s / p95 23.132 s), 0 timeouts, 0 undispatched
+`LEASE_HELD`, 0 `POSTCONDITION_FAILED`. Reproducible recomputation:
+`PYTHONPATH=. C:/Python313/python.exe -m experiments.hybrid_cua.recompute_metrics`
+→ `results/metrics_recompute_152/recomputed.md`.
 
-| Strategy | Success | p50 time | Image bytes | Failure types |
-|---|---:|---:|---:|---|
-| V (local planner, no vision model) | 1/8 | 0.72 s | 851,972 | `VISUAL_GROUNDING_MISS` ×7 (DOM/UIA deliberately withheld in V), `UNSUPPORTED_BACKGROUND` ×1 (R06), `WRONG_VISUAL_TARGET` ×1 (R05) |
-| S | 6/8 | 1.12 s | 0 | `UNSUPPORTED_ROUTE` (R04 canvas needs vision), `UNSUPPORTED_BACKGROUND` (R06) |
-| H | 7/8 | 2.79 s | 945,058 | `UNSUPPORTED_BACKGROUND` (R06) |
-| A | 7/8 | 2.71 s | 533,021 | `UNSUPPORTED_BACKGROUND` (R06) |
+| Strategy | Success (all) | Success (supported) | p50 time | p95 time | Image bytes | Task-level failure types |
+|---|---:|---:|---:|---:|---:|---|
+| V (local planner, no vision model) | 1/8 | 1/7 | 0.725 s | 10.607 s | 851,972 | `VISUAL_GROUNDING_MISS` ×5 (DOM/UIA deliberately withheld in V), `WRONG_VISUAL_TARGET` ×1 (R05), `UNSUPPORTED_BACKGROUND` ×1 (R06) |
+| S | 6/8 | 6/6 | 1.120 s | 22.434 s | 0 | `UNSUPPORTED_ROUTE` ×1 (R04 canvas needs vision), `UNSUPPORTED_BACKGROUND` ×1 (R06) |
+| H | 7/8 | 7/7 | 2.786 s | 24.202 s | 945,058 | `UNSUPPORTED_BACKGROUND` ×1 (R06) |
+| A | 7/8 | 7/7 | 2.715 s | 22.422 s | 533,021 | `UNSUPPORTED_BACKGROUND` ×1 (R06) |
 
-Excluding the two tasks that are unsupported by design for structured strategies
-(R04 canvas for S, R06 Explorer folder creation for all), **S 6/6, H 7/7, A 6/6** of
-supported tasks passed the independent oracle. A reduced image input vs H by **43.6%**
-(533,021 vs 945,058 bytes) with equal supported-task success (100%).
+Exclusion rule: R06 (Explorer folder creation) is unsupported for all strategies; R04 (canvas)
+is additionally unsupported for S. Denominator for A is 8 − 1 = 7, so **S 6/6, H 7/7, A 7/7**
+of supported tasks passed the independent oracle (corrected from the earlier 6/6 typo for A).
+A reduced task-level image input vs H by **43.6%** (533,021 vs 945,058 bytes) with equal
+supported-task success (100%). Paired end-to-end differences (cluster bootstrap, 2000
+resamples, seed 20261230): A − H mean −0.462 s, 95% CI [−1.012, −0.039] over all 8 tasks
+(supported-only −0.517 s, 95% CI [−1.118, −0.035]); S − H mean −1.563 s, 95% CI
+[−1.956, −1.059]. See `results/metrics_recompute_152/recomputed.md` for all pairs.
 
 | Task | V | S | H | A |
 |---|---|---|---|---|
@@ -103,13 +117,19 @@ Measured end-to-end desktop tasks (`measured`): R05 Notepad text + Save As + rea
 and R08 Chrome summary publish + Notepad cross-app Save As + real file bytes, all verified
 by file SHA-256 and `/state` JSON.
 
-### 4.4 Model-driven pilots and formal E1/E2 (`blocked`)
-- `pilot_s_r01i` (`measured`, 1 repeat): R01/S OK, 4.322 s, 3 real `qwen-plus` calls.
-- `pilot_s_all2` (`measured`, exploratory, 1 repeat, S only): 3/8 success, 45 model calls,
+### 4.4 Model-driven pilots (`measured`, separate from stack validation)
+- `pilot_s_r01i` (`measured`, 1 repeat): R01/S OK, 4.322 s, **2** real `qwen-plus` calls
+  (from `manifest.json:model_usage.calls` and task-level `details.json`; corrected from 3).
+- `pilot_s_all2` (`measured`, exploratory, 1 repeat, S only): 3/8 success, **16** task-level
+  model calls (corrected from 45, which double-counted cumulative per-receipt snapshots),
   p50 1.986 s / p95 17.482 s, failure types recorded in `results/pilot_s_all2/summary.md`.
+
+### 4.4b Formal model benchmark E1/E2 (`blocked`)
 - Formal E1 (8×4×3 = 96 runs) and E2 (batching vs single-step, 4×3) are **blocked**:
-  DashScope `qwen-plus` / `qwen3-vl-plus` later returned HTTP 400 `Arrearage` (account billing),
-  so no 3-repeat model-driven scores are claimed. E5 Teach is **not started** per guide priority.
+  DashScope `qwen-plus` / `qwen3-vl-plus` returned HTTP 400 `Arrearage` (account billing),
+  reconfirmed on 2026-12-31 by read-only preflight. No 3-repeat model-driven scores are
+  claimed; LocalPlanner numbers in 4.3 must not be read as model accuracy. E5 Teach is
+  **not started** per guide priority.
 
 ### 4.5 E3/E4 (`implemented` / `tested`; formal live matrix `blocked`)
 - `e3_e4_runner --self-test`: `ok=true`, 48 E3 and 54 E4 scenarios, async vs new-dispatch
@@ -148,7 +168,8 @@ by file SHA-256 and `/state` JSON.
 ## 6. Next-Round Decisions
 
 - **DO** keep T4 persistent helper as the default once a funded DashScope key is available; it
-  cuts local observe p50 by 56.6% without removing any verification.
+  cuts the descriptive *sum of stage p50s* by 56.6% (stage diagnosis, not end-to-end p50)
+  without removing any verification.
 - **DO** run formal E1 (96 runs) and E2 with real `qwen-plus`/`qwen3-vl-plus` after restoring API
   balance, using `experiments/hybrid_cua/config.json` unchanged (single freeze).
 - **DO** complete E3/E4 live matrix with an explicit `e3_e4_config.json`, then E5 Teach.
@@ -186,7 +207,7 @@ PYTHONPATH=. C:/Python313/python.exe -m experiments.hybrid_cua.e3_e4_runner \
   --experiment E4 --out results/e4_blocked_default
 ```
 
-## 8. Rivulet 1.5.1 follow-up
+## 8. Rivulet 1.5.1 follow-up (historical)
 
 - **implemented / tested** — DSH-owned background providers now use the recyclable
   persistent helper and close it on shutdown. Injected providers retain their
@@ -206,3 +227,86 @@ PYTHONPATH=. C:/Python313/python.exe -m experiments.hybrid_cua.e3_e4_runner \
 - **blocked** — Formal model-driven E1/E2 and live E3/E4 remain outstanding for
   the reasons in sections 4.4 and 4.5. No additional desktop interaction was run
   for the follow-up after the smoke test.
+
+## 9. Rivulet 1.5.2 audit remediation
+
+Audit baseline: `1.5.1 @ 9b5243c68680c777a629c41691b6d2db16ca8b83`.
+All figures below are measured on real Windows or derived from raw records;
+no model accuracy is claimed.
+
+### 9.1 T1 — post-fix real Windows regression (`measured`)
+
+Driver: `experiments/hybrid_cua/t1_regression.py`. Evidence:
+`results/t1_regression_152/evidence.md` (and `evidence_interference_run.json`).
+
+- R05 and R08 each passed **3/3** independent file-SHA-256 oracle checks on the
+  final `window_dismissed` + persistent-helper build.
+- Every successful Save As produced 1 `VERIFIED` receipt with
+  `evidence: {"window_dismissed": true}`; the remaining 2 UNKNOWN receipts per
+  run were resolved by fresh observation and the independent file oracle.
+  Dialog closure, file write and UNKNOWN recovery are recorded separately; no
+  dispatched action was replayed.
+- Persistent helper pool created **1** helper process (pid 40624) reused across
+  30 dispatches; no residual helper after close; no unrelated focus theft.
+- Cancel during in-flight exchange and timeout both discard the helper and
+  rebuild on the next command; window identity change returns
+  `STALE_OBSERVATION` with `dispatched=False` (no dispatch to a stale window).
+- DSH-owned provider is created with `persistent_helper=True` and closed on
+  `close()`; injected providers are never closed.
+- A later run on the same shared desktop suffered concurrent external
+  focus/input interference; it is preserved as an interference record and not
+  used for acceptance. The driver waits out global-input bursts and retries a
+  clean fixture reset without replaying dispatched input.
+
+### 9.2 T2 — statistics corrections and reproducible recomputation (`measured`)
+
+- Corrected strategy A supported-task success from `6/6` to **7/7** (overall
+  **7/8**, denominator 8−1 for unsupported R06); excluded R04 for S, so
+  S 6/6, H 7/7, A 7/7. Fixed V task-level failure counts (`VISUAL_GROUNDING_MISS`
+  ×5, `WRONG_VISUAL_TARGET` ×1, `UNSUPPORTED_BACKGROUND` ×1).
+- Fixed model-call accounting: `experiments/hybrid_cua/metrics.py` no longer
+  sums cumulative per-receipt `model_calls`/`tokens` snapshots; pilot calls are
+  **2** (`pilot_s_r01i`) and **16** (`pilot_s_all2`).
+- `sum of stage p50` −56.6% is labeled **stage diagnosis only**, not end-to-end
+  p50; `benchmark_helper_modes()` now persists raw per-observation rows and
+  paired bootstrap CIs in `manifest.json`.
+- Added `experiments/hybrid_cua/recompute_metrics.py` and
+  `results/metrics_recompute_152/recomputed.md`: per-run end-to-end p50/p95
+  (overall 2.002 / 23.129 s; success-only 2.167 / 23.132 s), by-strategy p95,
+  paired differences with 95% cluster bootstrap CIs (A−H mean −0.462 s,
+  95% CI [−1.012, −0.039] over all 8 tasks).
+- LocalPlanner stack validation, model-driven pilots and formal model benchmark
+  are now reported in separate sections (4.3, 4.4, 4.4b).
+
+### 9.3 P0 / T3 — budget preflight, boundary and Oracle leakage (`implemented` / `tested`)
+
+- `experiments/hybrid_cua/preflight.py` performs a redacted 1-token DashScope
+  preflight and static audits; `results/model_preflight_152/preflight.md`
+  records the 2026-12-31 `Arrearage` (`error_type=Arrearage`,
+  `formal_e1_e2_ready=false`). Formal E1/E2 remains **blocked**; no model-driven
+  accuracy is claimed.
+- Production/experiment boundary is audited and explicit: `rivulet/` contains
+  **zero** imports of `experiments.hybrid_cua`. Adaptive Router, CDP DOM adapter
+  and V/S/H/A strategies remain experiment-package capabilities, not production
+  defaults. Production DSH CUA uses the shared background observation / dispatch
+  / token / lease / approval stack.
+- Oracle leakage audit records LEAK-01 (full task goal and INTENTS hints contain
+  the expected synthetic strings, so formal E1 accuracy is goal-conditioned;
+  Oracle verdicts themselves are never exposed), LEAK-02 (`resolve_by_oracle`
+  is experiment-recovery only), LEAK-03 (loopback `/state` is local fixture
+  state). No external API call is made by the preflight beyond the 1-token probe.
+
+### 9.4 T4 — E3/E4 executable driver (`implemented`; scoped live matrix `blocked`)
+
+- Added `e3_e4_live.py`, `e3_e4_config.template.json`, `e3_e4_live_matrix.py`
+  to inject independent real-state oracles (fresh UIA observation / file
+  SHA-256), pause/window-mutator hooks and explicit live authorization into
+  `e3_e4_runner.run_experiment`. Physical user takeover, DPI changes and
+  Explorer/Chrome/non-standard full 48/54 matrix remain blocked pending
+  operator-authorized fixtures; no compatibility or takeover numbers are
+  fabricated.
+
+### 9.5 T5 — Teach (`deferred`)
+
+Per audit recommendation, Teach skill generalization experiments are deferred
+until E1–E4 complete.

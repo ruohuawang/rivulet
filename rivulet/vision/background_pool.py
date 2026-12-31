@@ -23,6 +23,17 @@ class PersistentHelperPool:
         self._spawn_ns = 0
         self._next_request_id = 0
         self._closed = False
+        # Lifecycle counters/pids for regression diagnostics (no secrets, no I/O).
+        self.spawn_count = 0
+        self.discard_count = 0
+        self.pids: list[int] = []
+
+    @property
+    def helper_pid(self):
+        process = self._process
+        if process is not None and process.poll() is None:
+            return int(process.pid)
+        return None
 
     @staticmethod
     def _spawn_spec():
@@ -76,12 +87,15 @@ class PersistentHelperPool:
             raise BackgroundError("WORKER_ERROR", str(exc)) from exc
         self._process = process
         self._spawn_ns = time.monotonic_ns() - spawn_start
+        self.spawn_count += 1
+        self.pids.append(int(process.pid))
         return True
 
     def _discard(self, process):
         if self._process is process:
             self._process = None
             self._spawn_ns = 0
+            self.discard_count += 1
         self._stop_process(process)
 
     def command(self, request, cancelled=None):

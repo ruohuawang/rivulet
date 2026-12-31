@@ -288,18 +288,27 @@ class TaskMetrics:
             inclusive.append(wait_inclusive)
             exclusive.append(max(0, wait_inclusive - approval))
 
-        model_calls_task = sum(int(t.get("model_calls") or 0) for t in tasks)
-        model_calls_receipt = sum(int(r.get("model_calls") or 0) for r in all_receipts)
-        model_calls = max(model_calls_task, model_calls_receipt)
+        # Receipt `model_calls` and `tokens` are cumulative snapshots of the
+        # owning task's model client at the time of that receipt. Summing them
+        # across receipts double-counts; task rows are authoritative.
+        model_calls = sum(int(t.get("model_calls") or 0) for t in tasks)
+        if not tasks:
+            model_calls = max((int(r.get("model_calls") or 0) for r in all_receipts),
+                              default=0)
         image_bytes_task = sum(int(t.get("image_bytes") or 0) for t in tasks)
         image_bytes_receipt = sum(int(r.get("image_bytes") or 0) for r in all_receipts)
         image_bytes = max(image_bytes_task, image_bytes_receipt)
 
         tokens = Counter()
-        for item in tasks + all_receipts:
-            for key, value in (item.get("tokens") or {}).items():
+        for task in tasks:
+            for key, value in (task.get("tokens") or {}).items():
                 if isinstance(value, (int, float)):
                     tokens[str(key)] += int(value)
+        if not tasks:
+            for receipt in all_receipts:
+                for key, value in (receipt.get("tokens") or {}).items():
+                    if isinstance(value, (int, float)):
+                        tokens[str(key)] += int(value)
 
         timeouts = sum(1 for t in tasks if t.get("timed_out")
                        or t.get("failure_type") == "TIMEOUT")

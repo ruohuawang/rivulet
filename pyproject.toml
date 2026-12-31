@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rivulet-agent"
-version = "1.5.1"
+version = "1.5.2"
 description = "Rivulet — persistent realtime intelligence: dual-mode agent (CLI + Stream CUA) with a desktop robot. Prototype: gpa (General Purpose Agent) by wangruohua."
 readme = "README.md"
 requires-python = ">=3.10"

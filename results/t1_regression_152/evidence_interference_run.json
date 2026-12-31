@@ -1,0 +1,436 @@
+{
+  "acceptance": {
+    "all_files_sha256_match": false,
+    "no_blind_replay": true,
+    "no_focus_stealing_on_dispatch": false,
+    "no_residual_helper": true,
+    "r05_oracle_3_of_3": false,
+    "r08_oracle_3_of_3": false,
+    "single_helper_process": true,
+    "window_dismissed_receipt_present": false
+  },
+  "created_utc": "2026-12-31T01:14:54Z",
+  "helper_lifecycle": {
+    "cancel_discards_without_replay": true,
+    "first_result_ok": true,
+    "helper_pid_reused": true,
+    "pass": true,
+    "pid1": 47276,
+    "pid2": 47276,
+    "pid3": 37792,
+    "pid4": 46900,
+    "rebuild_after_cancel": true,
+    "rebuild_after_timeout": true,
+    "second_result_ok": true,
+    "timeout_discards_helper": true,
+    "timeout_error": "TIMEOUT",
+    "window_identity_change_rejected": true,
+    "window_identity_detail": "STALE_OBSERVATION"
+  },
+  "pass": false,
+  "per_run": [
+    {
+      "completion_s": 5.198,
+      "failure_type": "STALE_OBSERVATION",
+      "files": [
+        {
+          "bytes": 0,
+          "exists": false,
+          "expected_sha256": "21d9dc90430fadbae0b1cc2184b56ca2e9d1b10637ec3e0ff18cf4b712152292",
+          "matches": false,
+          "relative": "notes/RIVULET_SYNTHETIC_NOTE.txt",
+          "sha256": null
+        }
+      ],
+      "no_blind_replay": true,
+      "oracle_success": false,
+      "receipts_total": 3,
+      "receipts_unknown": 1,
+      "receipts_verified": 1,
+      "repeat": 0,
+      "task_id": "R05_NOTEPAD_WRITE",
+      "window_dismissed_evidence": [],
+      "window_dismissed_receipts": 0
+    },
+    {
+      "completion_s": 4.094,
+      "failure_type": "MODEL_INVALID_INTENT",
+      "files": [
+        {
+          "bytes": 0,
+          "exists": false,
+          "expected_sha256": "55a29e8af5acdc9183f9fb6df7132ce68d17f996c9ee18dcc08414a409434ada",
+          "matches": false,
+          "relative": "out/RIVULET_SYNTHETIC_SUMMARY.txt",
+          "sha256": null
+        }
+      ],
+      "no_blind_replay": true,
+      "oracle_success": false,
+      "receipts_total": 4,
+      "receipts_unknown": 1,
+      "receipts_verified": 3,
+      "repeat": 0,
+      "task_id": "R08_CROSS_APP_COPY",
+      "window_dismissed_evidence": [],
+      "window_dismissed_receipts": 0
+    },
+    {
+      "completion_s": 2.435,
+      "failure_type": "MODEL_INVALID_INTENT",
+      "files": [
+        {
+          "bytes": 0,
+          "exists": false,
+          "expected_sha256": "21d9dc90430fadbae0b1cc2184b56ca2e9d1b10637ec3e0ff18cf4b712152292",
+          "matches": false,
+          "relative": "notes/RIVULET_SYNTHETIC_NOTE.txt",
+          "sha256": null
+        }
+      ],
+      "no_blind_replay": true,
+      "oracle_success": false,
+      "receipts_total": 2,
+      "receipts_unknown": 1,
+      "receipts_verified": 1,
+      "repeat": 1,
+      "task_id": "R05_NOTEPAD_WRITE",
+      "window_dismissed_evidence": [],
+      "window_dismissed_receipts": 0
+    },
+    {
+      "completion_s": 10.766,
+      "failure_type": "BLOCKED_POLICY",
+      "files": [
+        {
+          "bytes": 0,
+          "exists": false,
+          "expected_sha256": "55a29e8af5acdc9183f9fb6df7132ce68d17f996c9ee18dcc08414a409434ada",
+          "matches": false,
+          "relative": "out/RIVULET_SYNTHETIC_SUMMARY.txt",
+          "sha256": null
+        }
+      ],
+      "no_blind_replay": true,
+      "oracle_success": false,
+      "receipts_total": 6,
+      "receipts_unknown": 2,
+      "receipts_verified": 3,
+      "repeat": 1,
+      "task_id": "R08_CROSS_APP_COPY",
+      "window_dismissed_evidence": [],
+      "window_dismissed_receipts": 0
+    },
+    {
+      "completion_s": 5.292,
+      "failure_type": "STALE_OBSERVATION",
+      "files": [
+        {
+          "bytes": 0,
+          "exists": false,
+          "expected_sha256": "21d9dc90430fadbae0b1cc2184b56ca2e9d1b10637ec3e0ff18cf4b712152292",
+          "matches": false,
+          "relative": "notes/RIVULET_SYNTHETIC_NOTE.txt",
+          "sha256": null
+        }
+      ],
+      "no_blind_replay": true,
+      "oracle_success": false,
+      "receipts_total": 3,
+      "receipts_unknown": 1,
+      "receipts_verified": 1,
+      "repeat": 2,
+      "task_id": "R05_NOTEPAD_WRITE",
+      "window_dismissed_evidence": [],
+      "window_dismissed_receipts": 0
+    },
+    {
+      "completion_s": 5.825,
+      "failure_type": "UNKNOWN",
+      "files": [
+        {
+          "bytes": 0,
+          "exists": false,
+          "expected_sha256": "55a29e8af5acdc9183f9fb6df7132ce68d17f996c9ee18dcc08414a409434ada",
+          "matches": false,
+          "relative": "out/RIVULET_SYNTHETIC_SUMMARY.txt",
+          "sha256": null
+        }
+      ],
+      "no_blind_replay": true,
+      "oracle_success": false,
+      "receipts_total": 3,
+      "receipts_unknown": 1,
+      "receipts_verified": 2,
+      "repeat": 2,
+      "task_id": "R08_CROSS_APP_COPY",
+      "window_dismissed_evidence": [],
+      "window_dismissed_receipts": 0
+    }
+  ],
+  "persistent_helper": true,
+  "planner": "local",
+  "pool_stats": {
+    "discard_count": 0,
+    "dispatch_focus_changes": 14,
+    "dispatch_focus_samples": 14,
+    "helper_pid_after_close": null,
+    "pids": [
+      17532
+    ],
+    "residual_helper_processes": [],
+    "spawn_count": 1,
+    "target_busy_idle_waits": 2,
+    "unrelated_focus_changes": 8,
+    "unrelated_focus_examples": [
+      {
+        "fg_after": {
+          "exe": "",
+          "hwnd": 50531808,
+          "pid": 42408,
+          "title": ""
+        },
+        "fg_before": {
+          "exe": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+          "hwnd": 31065706,
+          "pid": 15636,
+          "title": "Rivulet \u2014 Mozilla Firefox"
+        },
+        "unchanged": false
+      },
+      {
+        "fg_after": {
+          "exe": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+          "hwnd": 31065706,
+          "pid": 15636,
+          "title": "Rivulet \u2014 Mozilla Firefox"
+        },
+        "fg_before": {
+          "exe": "C:\\Windows\\System32\\notepad.exe",
+          "hwnd": 758910288,
+          "pid": 42408,
+          "title": "\u65e0\u6807\u9898 - \u8bb0\u4e8b\u672c"
+        },
+        "unchanged": false
+      },
+      {
+        "fg_after": {
+          "exe": "",
+          "hwnd": 50597344,
+          "pid": 15532,
+          "title": ""
+        },
+        "fg_before": {
+          "exe": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+          "hwnd": 31065706,
+          "pid": 15636,
+          "title": "Rivulet \u2014 Mozilla Firefox"
+        },
+        "unchanged": false
+      }
+    ]
+  },
+  "provider_ownership": {
+    "injected_provider_not_closed": true,
+    "owned_provider_closed_pool": true,
+    "owned_provider_persistent_helper": true,
+    "owned_provider_spawned_pids": [],
+    "pass": true
+  },
+  "repeats": 3,
+  "run_id": "t1_r05_r08_3x_verified",
+  "summary": {
+    "action_accuracy": 0.5238095238095238,
+    "approval_wait_exclusive_ns": {
+      "p50": 5245303150.0,
+      "p95": 9530724800.0
+    },
+    "approval_wait_inclusive_ns": {
+      "p50": 5245303150.0,
+      "p95": 9530724800.0
+    },
+    "completion_time_ns": {
+      "p50": 5245303150.0,
+      "p95": 9530724800.0
+    },
+    "completion_time_s": {
+      "p50": 5.24530315,
+      "p95": 9.5307248
+    },
+    "config": {
+      "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "app_versions": {
+        "browser": "[REDACTED sha256=1a8a3c7e1fcaa4ebdf7dc770133e9c57af15d3ea5b3c03a54217356fc79682d1 len=37]",
+        "cross_app": "[REDACTED sha256=699d0ba95d3b31cd68f0db13aaf96b77223b662caf45d066e1d0997194ce09bd len=34]",
+        "explorer": "[REDACTED sha256=29c38fcbf4e8ae00b2a7932a7c0c0d67f233de4563f75aa0091984c2a72e0917 len=16]",
+        "notepad": "[REDACTED sha256=4589f7d5193373472721521b39927e9ff35d0af01fa84dac3ae1a493fe40b2fe len=25]"
+      },
+      "baseline_commit": "b60984e536f97b7e635e7ef4e50a67554bb2a61f",
+      "budgets": {
+        "max_model_calls": 40,
+        "timeout_s": 180
+      },
+      "dpi": 240,
+      "experiment": "rivulet-1.2-round01-hybrid-cua",
+      "frozen": true,
+      "machine": "SY-202412132035",
+      "max_model_calls": 40,
+      "prompt_template": "rivulet-1.2-round01-hybrid-cua:v1",
+      "prompt_template_hash": "cc90be01bfb28b836b98f50e13aca896e4eba2ede828f35a5a12916f6b1f2349",
+      "repeats": 1,
+      "resolution": "[REDACTED sha256=9029f92ceccac668b9b8d5532073024bc1fab2978135b7aa799fa587df36bd1c len=9]",
+      "sampling": {
+        "max_tokens": 512,
+        "seed": 20261230,
+        "temperature": 0.0,
+        "top_p": 1.0
+      },
+      "seed": 20261230,
+      "site_host": "127.0.0.1",
+      "site_port": 0,
+      "strategies": [
+        "V",
+        "S",
+        "H",
+        "A"
+      ],
+      "text_model": "qwen-plus",
+      "timeout_s": 180,
+      "vision_model": "qwen3-vl-plus",
+      "windows_version": "[REDACTED sha256=149d48170fdad2ecc203f016407f40002a7f32f869d9e83c0affc2c9d1d1910e len=25]"
+    },
+    "created_utc": "2026-12-31T01:14:54Z",
+    "failure_to_stop_ns": {
+      "p50": 3470372600.0,
+      "p95": 6995134800.0
+    },
+    "failure_type_breakdown": {
+      "BLOCKED_POLICY": 2,
+      "MODEL_INVALID_INTENT": 2,
+      "STALE_OBSERVATION": 4,
+      "UNKNOWN": 8
+    },
+    "helper_ablation": null,
+    "image_bytes": {
+      "mean_per_task": 0.0,
+      "total": 0
+    },
+    "model_calls": {
+      "mean_per_task": 0.0,
+      "total": 0
+    },
+    "n_receipts": 21,
+    "n_tasks": 6,
+    "name": "all",
+    "persistent_helper": true,
+    "planner": "local",
+    "run_id": "t1_r05_r08_3x_verified",
+    "strategy_order": [
+      "S"
+    ],
+    "stratified_by_app": {
+      "cross_app": {
+        "action_accuracy": 0.6153846153846154,
+        "approval_wait_exclusive_ns": {
+          "p50": 5824636400.0,
+          "p95": 10271942480.0
+        },
+        "approval_wait_inclusive_ns": {
+          "p50": 5824636400.0,
+          "p95": 10271942480.0
+        },
+        "completion_time_ns": {
+          "p50": 5824636400.0,
+          "p95": 10271942480.0
+        },
+        "completion_time_s": {
+          "p50": 5.8246364,
+          "p95": 10.27194248
+        },
+        "failure_to_stop_ns": {
+          "p50": 3880147000.0,
+          "p95": 7601487970.0
+        },
+        "failure_type_breakdown": {
+          "BLOCKED_POLICY": 2,
+          "MODEL_INVALID_INTENT": 1,
+          "UNKNOWN": 5
+        },
+        "image_bytes": {
+          "mean_per_task": 0.0,
+          "total": 0
+        },
+        "model_calls": {
+          "mean_per_task": 0.0,
+          "total": 0
+        },
+        "n_receipts": 13,
+        "n_tasks": 3,
+        "name": "cross_app",
+        "task_success_rate": 0.0,
+        "timeout_ratio": 0.0,
+        "tokens": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0
+        },
+        "undispatched_ratio": 0.07692307692307693,
+        "unknown_ratio": 0.3076923076923077
+      },
+      "notepad": {
+        "action_accuracy": 0.375,
+        "approval_wait_exclusive_ns": {
+          "p50": 5198136800.0,
+          "p95": 5283036230.0
+        },
+        "approval_wait_inclusive_ns": {
+          "p50": 5198136800.0,
+          "p95": 5283036230.0
+        },
+        "completion_time_ns": {
+          "p50": 5198136800.0,
+          "p95": 5283036230.0
+        },
+        "completion_time_s": {
+          "p50": 5.1981368,
+          "p95": 5.28303623
+        },
+        "failure_to_stop_ns": {
+          "p50": 3060598200.0,
+          "p95": 3848125290.0
+        },
+        "failure_type_breakdown": {
+          "MODEL_INVALID_INTENT": 1,
+          "STALE_OBSERVATION": 4,
+          "UNKNOWN": 3
+        },
+        "image_bytes": {
+          "mean_per_task": 0.0,
+          "total": 0
+        },
+        "model_calls": {
+          "mean_per_task": 0.0,
+          "total": 0
+        },
+        "n_receipts": 8,
+        "n_tasks": 3,
+        "name": "notepad",
+        "task_success_rate": 0.0,
+        "timeout_ratio": 0.0,
+        "tokens": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0
+        },
+        "undispatched_ratio": 0.25,
+        "unknown_ratio": 0.375
+      }
+    },
+    "task_success_rate": 0.0,
+    "timeout_ratio": 0.0,
+    "tokens": {
+      "completion_tokens": 0,
+      "prompt_tokens": 0
+    },
+    "undispatched_ratio": 0.14285714285714285,
+    "unknown_ratio": 0.3333333333333333
+  }
+}

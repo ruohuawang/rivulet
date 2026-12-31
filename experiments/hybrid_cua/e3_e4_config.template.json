@@ -1,0 +1,18 @@
+{
+  "allow_live_execution": true,
+  "allow_interactive_consent": false,
+  "allow_user_action_on_target": false,
+  "allow_non_target_user_action": false,
+  "allow_window_mutator": true,
+  "repeats": 3,
+  "e4_pause_seconds": 0.15,
+  "distinguishable_user_action_marker": "RIVULET_SYNTHETIC_E4_TAKEOVER",
+  "note": "Template only. Generate a concrete config with real hwnd/window_match via experiments.hybrid_cua.e3_e4_live_matrix; never commit real hwnds as a frozen matrix.",
+  "e3": {
+    "scenarios": []
+  },
+  "e4": {
+    "injections": ["pause", "cancel"],
+    "task_classes": {}
+  }
+}

@@ -17,10 +17,12 @@ screenshots or base64 image bytes are written to logs.
 | T3 local-rule hybrid router + CDP DOM adapter, origin/task/grant binding, cross-app re-auth | implemented / tested / measured | `router.py`, `dom_adapter.py`; `tests/test_hybrid_router.py` |
 | T4 persistent MTA helper pool (30% trigger confirmed by live measurement), one-shot ablation kept | implemented / tested / measured | `rivulet/vision/background_pool.py`; `tests/test_hybrid_helper_pool.py`; `--helper-ablation` |
 | E1/E2 formal model-driven (8 tasks × 4 strategies × 3 repeats) | blocked | DashScope `qwen-plus` / `qwen3-vl-plus` returned HTTP 400 `Arrearage` after initial S pilots; never fabricate model scores |
-| E1/E2 real-stack validation (`--planner local`) | measured | `results/local_stack_all/` (deterministic grounded planner, explicitly **not** model-driven E1 accuracy) |
+| E1/E2 real-stack validation (`--planner local`) | measured | `results/local_stack_final/` (deterministic grounded planner, explicitly **not** model-driven E1 accuracy); `results/metrics_recompute_152/recomputed.md` |
 | E3/E4 protocol, redaction, async vs new-dispatch classification, blocked honesty | implemented / tested | `protocols/E3_E4.md`, `e3_e4_runner.py` (`--self-test`, `results/e3_blocked_default/`, `results/e4_blocked_default/`) |
-| E3/E4 formal live matrix | blocked | Requires explicit `e3_e4_config.json` with `allow_live_execution: true`, window matchers and task drivers; see commands below |
-| E5 Teach skill extraction | not started | Deferred per guide priority (E1–E4 first) |
+| E3/E4 live driver + independent oracle injection (1.5.2) | implemented | `e3_e4_live.py`, `e3_e4_config.template.json`, `e3_e4_live_matrix.py`; full 48/54 matrix blocked pending operator-authorized fixtures |
+| 1.5.1 post-fix real Windows regression (1.5.2) | measured | `results/t1_regression_152/evidence.md`, `t1_regression.py` (R05/R08 3/3, `window_dismissed`, helper lifecycle) |
+| Read-only model preflight, Oracle leakage & boundary audits (1.5.2) | implemented / tested | `preflight.py`, `results/model_preflight_152/preflight.md` |
+| E5 Teach skill extraction | deferred | Deferred per 1.5.1 audit recommendation (E1–E4 first) |
 
 ## Layout
 - `CONTRACT.md`, `contracts.py` — frozen interfaces and monotonic timing accumulator.
@@ -30,6 +32,8 @@ screenshots or base64 image bytes are written to logs.
 - `runner.py` — headless, injectable runner for unit tests and offline protocol checks.
 - `live_runner.py` — real Windows + real DashScope model runner; `--planner local` validates the real observation/router/authorization/dispatch/oracle stack without model calls.
 - `e3_e4_runner.py`, `protocols/E3_E4.md` — background compatibility and human takeover protocols.
+- `e3_e4_live.py`, `e3_e4_config.template.json`, `e3_e4_live_matrix.py` — live E3/E4 oracle and injection driver.
+- `t1_regression.py`, `recompute_metrics.py`, `preflight.py` — 1.5.2 regression, metrics recomputation and read-only audits.
 - `rivulet/vision/background_pool.py` — T4 persistent helper pool (`--serve`, dedicated MTA thread, request IDs, timeout/cancel kill-and-rebuild, no auto-replay).
 
 ## Environment (frozen in `config.json`)

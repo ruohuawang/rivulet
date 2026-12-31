@@ -1,0 +1,350 @@
+{
+  "end_to_end_latency": {
+    "all_runs": {
+      "includes_failures": true,
+      "max_s": 25.17,
+      "mean_s": 5.964,
+      "min_s": 0.014,
+      "n": 32,
+      "p50_s": 2.002,
+      "p95_s": 23.129
+    },
+    "by_strategy": {
+      "A": {
+        "all": {
+          "includes_failures": true,
+          "max_s": 23.127,
+          "mean_s": 7.254,
+          "min_s": 0.957,
+          "n": 8,
+          "p50_s": 2.715,
+          "p95_s": 22.422
+        },
+        "failure_counts_task_level": {
+          "UNSUPPORTED_BACKGROUND": 1
+        },
+        "image_bytes": 533021,
+        "success": "7/8",
+        "success_only": {
+          "includes_failures": true,
+          "max_s": 23.127,
+          "mean_s": 8.154,
+          "min_s": 1.831,
+          "n": 7,
+          "p50_s": 3.323,
+          "p95_s": 22.523
+        },
+        "supported_success": "7/7"
+      },
+      "H": {
+        "all": {
+          "includes_failures": true,
+          "max_s": 25.17,
+          "mean_s": 7.717,
+          "min_s": 1.035,
+          "n": 8,
+          "p50_s": 2.786,
+          "p95_s": 24.202
+        },
+        "failure_counts_task_level": {
+          "UNSUPPORTED_BACKGROUND": 1
+        },
+        "image_bytes": 945058,
+        "success": "7/8",
+        "success_only": {
+          "includes_failures": true,
+          "max_s": 25.17,
+          "mean_s": 8.671,
+          "min_s": 2.029,
+          "n": 7,
+          "p50_s": 3.405,
+          "p95_s": 24.34
+        },
+        "supported_success": "7/7"
+      },
+      "S": {
+        "all": {
+          "includes_failures": true,
+          "max_s": 23.132,
+          "mean_s": 6.153,
+          "min_s": 0.014,
+          "n": 8,
+          "p50_s": 1.12,
+          "p95_s": 22.434
+        },
+        "failure_counts_task_level": {
+          "UNSUPPORTED_BACKGROUND": 1,
+          "UNSUPPORTED_ROUTE": 1
+        },
+        "image_bytes": 0,
+        "success": "6/8",
+        "success_only": {
+          "includes_failures": true,
+          "max_s": 23.132,
+          "mean_s": 8.044,
+          "min_s": 0.686,
+          "n": 6,
+          "p50_s": 1.307,
+          "p95_s": 22.633
+        },
+        "supported_success": "6/6"
+      },
+      "V": {
+        "all": {
+          "includes_failures": true,
+          "max_s": 15.254,
+          "mean_s": 2.732,
+          "min_s": 0.677,
+          "n": 8,
+          "p50_s": 0.725,
+          "p95_s": 10.607
+        },
+        "failure_counts_task_level": {
+          "UNSUPPORTED_BACKGROUND": 1,
+          "VISUAL_GROUNDING_MISS": 5,
+          "WRONG_VISUAL_TARGET": 1
+        },
+        "image_bytes": 851972,
+        "success": "1/8",
+        "success_only": {
+          "includes_failures": true,
+          "max_s": 1.975,
+          "mean_s": 1.975,
+          "min_s": 1.975,
+          "n": 1,
+          "p50_s": 1.975,
+          "p95_s": 1.975
+        },
+        "supported_success": "1/7"
+      }
+    },
+    "by_task": {
+      "R01_BROWSER_FORM": {
+        "includes_failures": true,
+        "max_s": 3.407,
+        "mean_s": 2.185,
+        "min_s": 0.717,
+        "n": 4,
+        "p50_s": 2.307,
+        "p95_s": 3.395
+      },
+      "R02_DUPLICATE_BUTTONS": {
+        "includes_failures": true,
+        "max_s": 2.167,
+        "mean_s": 1.424,
+        "min_s": 0.694,
+        "n": 4,
+        "p50_s": 1.417,
+        "p95_s": 2.158
+      },
+      "R03_REARRANGED_LIST": {
+        "includes_failures": true,
+        "max_s": 3.475,
+        "mean_s": 2.23,
+        "min_s": 0.716,
+        "n": 4,
+        "p50_s": 2.364,
+        "p95_s": 3.464
+      },
+      "R04_CANVAS_CONTROL": {
+        "includes_failures": true,
+        "max_s": 2.029,
+        "mean_s": 1.462,
+        "min_s": 0.014,
+        "n": 4,
+        "p50_s": 1.903,
+        "p95_s": 2.021
+      },
+      "R05_NOTEPAD_WRITE": {
+        "includes_failures": true,
+        "max_s": 22.404,
+        "mean_s": 19.978,
+        "min_s": 15.254,
+        "n": 4,
+        "p50_s": 21.126,
+        "p95_s": 22.214
+      },
+      "R06_EXPLORER_ORGANIZE": {
+        "includes_failures": true,
+        "max_s": 1.068,
+        "mean_s": 1.002,
+        "min_s": 0.95,
+        "n": 4,
+        "p50_s": 0.996,
+        "p95_s": 1.063
+      },
+      "R07_BROWSER_DOWNLOAD": {
+        "includes_failures": true,
+        "max_s": 2.115,
+        "mean_s": 1.396,
+        "min_s": 0.677,
+        "n": 4,
+        "p50_s": 1.396,
+        "p95_s": 2.113
+      },
+      "R08_CROSS_APP_COPY": {
+        "includes_failures": true,
+        "max_s": 25.17,
+        "mean_s": 18.035,
+        "min_s": 0.712,
+        "n": 4,
+        "p50_s": 23.129,
+        "p95_s": 24.864
+      }
+    },
+    "success_only": {
+      "includes_failures": true,
+      "max_s": 25.17,
+      "mean_s": 8.001,
+      "min_s": 0.686,
+      "n": 21,
+      "p50_s": 2.167,
+      "p95_s": 23.132
+    }
+  },
+  "failure_counts_task_level": {
+    "UNSUPPORTED_BACKGROUND": 4,
+    "UNSUPPORTED_ROUTE": 1,
+    "VISUAL_GROUNDING_MISS": 5,
+    "WRONG_VISUAL_TARGET": 1
+  },
+  "image_bytes_from_tasks": 2330051,
+  "manifest_commit": "[REDACTED sha256=daee3b7744463429864df5638f36912d30f181adacb846d539f21741b001e2c6 len=40]",
+  "model_calls_from_tasks": 0,
+  "n_runs": 32,
+  "paired_end_to_end_differences": {
+    "A_vs_H": {
+      "all_tasks": {
+        "ci_high_s": -0.039,
+        "ci_low_s": -1.012,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": -0.462,
+        "n_pairs": 8,
+        "sign": "a_faster"
+      },
+      "supported_only": {
+        "ci_high_s": -0.035,
+        "ci_low_s": -1.118,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": -0.517,
+        "n_pairs": 7,
+        "sign": "a_faster"
+      }
+    },
+    "A_vs_S": {
+      "all_tasks": {
+        "ci_high_s": 1.713,
+        "ci_low_s": 0.437,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": 1.101,
+        "n_pairs": 8,
+        "sign": "a_slower"
+      },
+      "supported_only": {
+        "ci_high_s": 1.841,
+        "ci_low_s": 0.599,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": 1.257,
+        "n_pairs": 7,
+        "sign": "a_slower"
+      }
+    },
+    "H_vs_V": {
+      "all_tasks": {
+        "ci_high_s": 10.972,
+        "ci_low_s": 1.064,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": 4.985,
+        "n_pairs": 8,
+        "sign": "a_slower"
+      },
+      "supported_only": {
+        "ci_high_s": 12.298,
+        "ci_low_s": 1.399,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": 5.702,
+        "n_pairs": 7,
+        "sign": "a_slower"
+      }
+    },
+    "S_vs_H": {
+      "all_tasks": {
+        "ci_high_s": -1.059,
+        "ci_low_s": -1.956,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": -1.563,
+        "n_pairs": 8,
+        "sign": "a_faster"
+      },
+      "supported_only": {
+        "ci_high_s": -1.464,
+        "ci_low_s": -1.985,
+        "ci_method": "cluster bootstrap of paired differences (2000 resamples, seed 20261230)",
+        "mean_diff_s": -1.734,
+        "n_pairs": 6,
+        "sign": "a_faster"
+      }
+    }
+  },
+  "planner": "local",
+  "source": "results\\local_stack_final",
+  "stage_diagnosis": {
+    "ablation": {
+      "oneshot": {
+        "capture": {
+          "n": 16,
+          "p50_ms": 30.21,
+          "p95_ms": 81.87
+        },
+        "encode": {
+          "n": 16,
+          "p50_ms": 8.76,
+          "p95_ms": 21.68
+        },
+        "helper_spawn_ipc": {
+          "n": 16,
+          "p50_ms": 647.13,
+          "p95_ms": 787.52
+        },
+        "sum_of_stage_p50_ms": 888.95,
+        "uia_walk": {
+          "n": 16,
+          "p50_ms": 202.85,
+          "p95_ms": 233.84
+        }
+      },
+      "persistent": {
+        "capture": {
+          "n": 16,
+          "p50_ms": 31.69,
+          "p95_ms": 74.38
+        },
+        "encode": {
+          "n": 16,
+          "p50_ms": 2.07,
+          "p95_ms": 18.22
+        },
+        "helper_spawn_ipc": {
+          "n": 16,
+          "p50_ms": 236.06,
+          "p95_ms": 511.6
+        },
+        "sum_of_stage_p50_ms": 385.72,
+        "uia_walk": {
+          "n": 16,
+          "p50_ms": 115.9,
+          "p95_ms": 193.61
+        }
+      }
+    },
+    "label": "stage diagnosis only: nested/overlapping segments, not end-to-end wall-clock p50",
+    "paired_bootstrap_ci": {},
+    "sum_of_stage_p50_reduction_pct": 56.6
+  },
+  "success_overall": "21/32",
+  "supported_runs": 27,
+  "tokens_from_tasks": {
+    "completion_tokens": 0,
+    "prompt_tokens": 0
+  }
+}

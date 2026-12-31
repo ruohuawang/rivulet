@@ -29,6 +29,10 @@ results/*
 !results/e3_blocked_default/
 !results/e4_blocked_default/
 !results/modal_close_check/
+!results/t1_regression_152/
+!results/metrics_recompute_152/
+!results/model_preflight_152/
+!results/e3_e4_live_152/
 
 # Local workspace and runtime data
 rivulet-workspace/

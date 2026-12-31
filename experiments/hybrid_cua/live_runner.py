@@ -1028,7 +1028,7 @@ class LiveExperiment:
             verification["route_backend"] = "dsh_uia"
             verification["receipt"] = {
                 k: raw.get("details", {}).get("receipt", {}).get(k)
-                for k in ("status", "route", "dispatched", "code")}
+                for k in ("status", "route", "dispatched", "code", "evidence")}
             return self._receipt(action, obs, acc, status, error_code,
                                  route_reason, verification, dispatched), "uia"
         except Exception as exc:
@@ -1313,37 +1313,92 @@ class LiveExperiment:
 
 
 def benchmark_helper_modes(harness: LiveHarness, *, iterations: int = 8) -> dict[str, Any]:
-    """Paired T4 benchmark: one-shot helper vs persistent helper on fixed sequence."""
-    output: dict[str, Any] = {"iterations": iterations, "modes": {}}
+    """Paired T4 benchmark: one-shot helper vs persistent helper on fixed sequence.
+
+    Raw per-observation rows are retained so end-to-end local-observe latency,
+    paired differences and bootstrap CIs can be recomputed from the manifest.
+    Stage segments overlap/nest; their p50 sum is a stage-cost diagnostic only,
+    not an end-to-end wall-clock p50.
+    """
+    output: dict[str, Any] = {"iterations": iterations, "modes": {}, "raw_rows": [], "paired": {}}
     old = harness.desktop.persistent_helper
+    by_key: dict[tuple[str, int, str], dict[str, Any]] = {}
     for mode in (False, True):
+        mode_name = "persistent" if mode else "oneshot"
         harness.desktop.persistent_helper = mode
         if mode:
             from rivulet.vision.background_pool import PersistentHelperPool
             harness.desktop.pool = PersistentHelperPool(helper_timeout=30)
         else:
             harness.desktop.pool = None
-        rows: list[dict[str, int]] = []
-        for _ in range(iterations):
-            for target in (harness.chrome_window,):
-                try:
-                    obs = harness.desktop.observe(target, mode="semantic", allow_unmasked=True)
-                except BackgroundError:
-                    continue
-                rows.append({k: int(v) for k, v in obs.timings_ns.items()})
-                try:
-                    obs = harness.desktop.observe(target, mode="full", allow_unmasked=True)
-                except BackgroundError:
-                    continue
-                rows.append({k: int(v) for k, v in obs.timings_ns.items()})
+        rows: list[dict[str, Any]] = []
+        for iteration in range(iterations):
+            for obs_mode in ("semantic", "full"):
+                for target in (harness.chrome_window,):
+                    try:
+                        obs = harness.desktop.observe(target, mode=obs_mode, allow_unmasked=True)
+                    except BackgroundError:
+                        continue
+                    row = {"mode": mode_name, "iteration": iteration,
+                           "obs_mode": obs_mode,
+                           "pair_key": f"{iteration}:{obs_mode}",
+                           "timings_ns": {k: int(v) for k, v in obs.timings_ns.items()}}
+                    rows.append(row)
+                    output["raw_rows"].append(row)
+                    by_key[(mode_name, iteration, obs_mode)] = row
         stats: dict[str, dict[str, float]] = {}
         for key in ("helper_spawn_ipc", "uia_walk", "capture", "encode"):
-            vals = sorted(r[key] / 1e6 for r in rows if key in r)
+            vals = [r["timings_ns"][key] / 1e6 for r in rows if key in r["timings_ns"]]
             if vals:
-                stats[key] = {"p50_ms": round(statistics.median(vals), 2),
-                              "p95_ms": round(vals[min(len(vals) - 1, int(0.95 * len(vals)))], 2),
+                stats[key] = {"p50_ms": round(metrics.p50(vals), 2),
+                              "p95_ms": round(metrics.p95(vals), 2),
                               "n": len(vals)}
-        output["modes"]["persistent" if mode else "oneshot"] = stats
+        stage_p50_sum = sum(stats.get(key, {}).get("p50_ms", 0.0)
+                            for key in ("helper_spawn_ipc", "uia_walk", "capture", "encode"))
+        observe_total_ms = [
+            sum(r["timings_ns"].get(k, 0) for k in
+                ("helper_spawn_ipc", "uia_walk", "capture", "encode")) / 1e6
+            for r in rows
+        ]
+        if observe_total_ms:
+            stats["sum_of_stage_p50_ms"] = round(stage_p50_sum, 2)
+            stats["per_observation_stage_sum"] = {
+                "p50_ms": round(metrics.p50(observe_total_ms), 2),
+                "p95_ms": round(metrics.p95(observe_total_ms), 2),
+                "n": len(observe_total_ms),
+            }
+        output["modes"][mode_name] = stats
+    pair_keys = sorted({r["pair_key"] for r in output["raw_rows"]})
+    paired = {}
+    for key in ("helper_spawn_ipc", "uia_walk", "capture", "encode"):
+        pairs = []
+        for pair_key in pair_keys:
+            iteration, obs_mode = pair_key.split(":", 1)
+            one = by_key.get(("oneshot", int(iteration), obs_mode))
+            per = by_key.get(("persistent", int(iteration), obs_mode))
+            if one and per:
+                pairs.append({"task_id": pair_key,
+                              "a": one["timings_ns"].get(key, 0) / 1e6,
+                              "b": per["timings_ns"].get(key, 0) / 1e6})
+        if pairs:
+            paired[key] = metrics.paired_bootstrap_ci(pairs, seed=20261230)
+    total_pairs = []
+    for pair_key in pair_keys:
+        iteration, obs_mode = pair_key.split(":", 1)
+        one = by_key.get(("oneshot", int(iteration), obs_mode))
+        per = by_key.get(("persistent", int(iteration), obs_mode))
+        if one and per:
+            total_pairs.append({
+                "task_id": pair_key,
+                "a": sum(one["timings_ns"].get(k, 0) for k in
+                         ("helper_spawn_ipc", "uia_walk", "capture", "encode")) / 1e6,
+                "b": sum(per["timings_ns"].get(k, 0) for k in
+                         ("helper_spawn_ipc", "uia_walk", "capture", "encode")) / 1e6,
+            })
+    if total_pairs:
+        paired["per_observation_stage_sum_ms"] = metrics.paired_bootstrap_ci(
+            total_pairs, seed=20261230)
+    output["paired"] = paired
     harness.desktop.persistent_helper = old
     try:
         harness.desktop.close()

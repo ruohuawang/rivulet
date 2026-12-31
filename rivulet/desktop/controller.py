@@ -443,6 +443,10 @@ class DesktopController:
 
     # ── shared CUA Core task execution (T1 default entry) ─────────
     def _submit_core_task(self, *, tid: str, text: str, attachments, source: str) -> None:
+        # Task switch: the controller runs one ordinary desktop task at a time;
+        # a newly submitted task cancels the previous one's scope (its owned
+        # authorization/window/browser resources are released by its runner).
+        self._cancel_core_tasks(reason="task_switch")
         composition = self._core_composition()
         scope = composition.scope_for(conversation_id=str(source or ""), run_id=tid)
         cancel = threading.Event()

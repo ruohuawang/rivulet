@@ -1429,6 +1429,8 @@ class ChatWindow(QWidget):
             self._evict_view_cache(cid)
             self._busy_id = cid
             self._busy_request_id = rid
+            if self._monitor.preview_opt.isChecked():
+                self.service.set_cua_preview(rid, True)
             self._stream_text = ""
             self._brand_orb.setState("thinking")
             if not self._preserve_draft_on_accept:

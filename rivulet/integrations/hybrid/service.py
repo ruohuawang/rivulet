@@ -361,8 +361,10 @@ class SharedCuaService:
         if not self.authorization_for(scope).is_authorized(window):
             return ""
         observed = self.provider.observe(
+            # The user explicitly enables this local-only preview. It is never
+            # returned as a model observation or stored in the activity history.
             window, max_edge=800, quality=65, include_uia=False, mode="full",
-            region=None, cancelled=lambda: self._scope_cancelled(scope))
+            region=None, allow_unmasked=True, cancelled=lambda: self._scope_cancelled(scope))
         frame = getattr(observed, "frame", None)
         return base64.b64encode(frame.jpeg).decode("ascii") if frame else ""
 
@@ -647,9 +649,9 @@ class SharedCuaService:
         for index, step in enumerate(steps):
             if self._scope_cancelled(scope):
                 break
-            obs = self.observe(scope, ObservationRequest(), target=step.get("semantic_target"))
+            obs = self.find(scope, step.get("semantic_target") or {})
             matches = (obs.observation or {}).get("ui_elements") or []
-            if len(matches) != 1:
+            if obs.status != "VERIFIED" or len(matches) != 1:
                 return self._receipt(status="FAILED" if receipts else "NOT_EXECUTED",
                                      code="STALE_OBSERVATION",
                                      error="Target missing or ambiguous",
@@ -676,20 +678,28 @@ class SharedCuaService:
             return obs
         check = self._check_expectation(obs.observation, expectation or {}, scope=scope)
         status = "VERIFIED" if check is True else "FAILED" if check is False else "UNKNOWN"
+        recovery_result = None
+        pending = self.recovery.unresolved(scope, self._identity(self._fresh_window(scope)))
         if check is True and previous_action_id:
             rec = self.recovery.recover(
                 scope, previous_action_id, fresh_observation=obs.observation,
                 expectation=expectation or {}, verifier=verifier,
                 window_identity=self._identity(self._fresh_window(scope)),
                 verifier_context={"base_dir": str(self.state_dir)})
-            status = "VERIFIED" if rec.get("status") == "VERIFIED" else status
+            recovery_result = rec.get("code")
+            status = "VERIFIED" if rec.get("status") == "VERIFIED" else "UNKNOWN"
+        elif pending:
+            # A true observation alone does not resolve a dispatched action.
+            status = "UNKNOWN"
         return self._receipt(status=status,
                              code="OK" if status == "VERIFIED" else "VERIFICATION_FAILED",
                              route=obs.route, reason=obs.reason,
                              reason_code=obs.reason_code, mode=obs.mode,
                              capability=obs.capability, token=obs.token,
                              frame=obs.frame, observation=obs.observation,
-                             details={"expectation": check},
+                             details={"expectation": check, "recovery_code": recovery_result,
+                                      "pending_action_ids": [r.action_id for r in pending]
+                                      if status != "VERIFIED" else []},
                              elapsed_ms=round((time.monotonic() - started) * 1000.0, 3),
                              metrics=self._metrics[-1] if self._metrics else None)
 

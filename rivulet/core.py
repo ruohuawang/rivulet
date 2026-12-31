@@ -27,6 +27,38 @@ class LLMResponse:
     def failed(self) -> bool:
         return bool(self.error)
 
+
+class InlineToolResult(str):
+    """Text receipt with an optional transient image for the model payload."""
+    def __new__(cls, text, image_uri=None):
+        obj = super().__new__(cls, text)
+        obj.image_uri = image_uri
+        return obj
+
+
+def expand_inline_tool_images(messages):
+    """Attach explicit tool images after their tool block in the request copy."""
+    if not any(getattr(m.get("content"), "image_uri", None) for m in messages):
+        return messages
+    out, images = [], []
+    def flush():
+        if images:
+            out.append({"role": "user", "content": [
+                {"type": "text", "text": "以上工具请求的窗口图像如下。"}, *images]})
+            images.clear()
+    for message in messages:
+        if message.get("role") != "tool":
+            flush()
+        content = message.get("content")
+        uri = getattr(content, "image_uri", None)
+        if uri and message.get("role") == "tool":
+            images.append({"type": "image_url", "image_url": {"url": uri}})
+            out.append({**message, "content": str(content)})
+        else:
+            out.append(message)
+    flush()
+    return out
+
 # ─── EventBus ────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -1058,6 +1090,7 @@ class AgentLoop:
         历史已含 [IMAGE:] 标记（_img_seen）时保持原全量展开语义不变；
         从未见标记时只扫描自上次以来的新增消息，无标记则原样返回——
         纯文本会话从每轮 O(全历史) 扫描降为零开销。"""
+        full = expand_inline_tool_images(full)
         if self._img_seen:
             return expand_image_markers(full)
         new = full[self._img_scan_len:]

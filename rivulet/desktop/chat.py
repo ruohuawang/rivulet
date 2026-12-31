@@ -655,6 +655,7 @@ class ChatRun:
     retry_cancel: threading.Event = field(default_factory=threading.Event)
     detach: threading.Event = field(default_factory=threading.Event)
     computer_active: bool = False
+    computer_task_id: str | None = None
     cua_scope: object = None
     preview_enabled: threading.Event = field(default_factory=threading.Event)
 
@@ -726,6 +727,7 @@ class ChatService:
         run.computer_active = True
         raw_event("computer_task_call", goal=goal)
         def bind_task(tid):
+            run.computer_task_id = tid
             timing("关联电脑任务", task_id=tid)
             raw_event("computer_task_link", task_id=tid, trace_prefix=f"cua-{tid}-")
             self.store.bind_computer_task(run.id, tid)
@@ -734,6 +736,8 @@ class ChatService:
                 from rivulet.desktop.chat_computer import ChatComputer
                 model_args = ({"model_client": model_client} if model_client is not None
                               and isinstance(self.computer, ChatComputer) else {})
+                if isinstance(self.computer, ChatComputer):
+                    model_args["preview_enabled"] = run.preview_enabled.is_set
                 raw = self.computer.run(goal, run.cancel, run.progress, attachments=run.attachments,
                     **model_args, bind=bind_task,
                     retry_cancel=run.retry_cancel, detach=run.detach)
@@ -764,7 +768,13 @@ class ChatService:
         """Control only the native CUA scope owned by this chat request."""
         with self._lock:
             run = self._active
-            if not run or run.id != request_id or not run.cua_scope or run.cancel.is_set():
+            if not run or run.id != request_id or run.cancel.is_set():
+                return {"error": "当前对话没有可控制的电脑操作"}
+            if run.computer_active and run.computer_task_id:
+                control = getattr(getattr(self.computer, "controller", None), "control_core_task", None)
+                if callable(control):
+                    return control(run.computer_task_id, resume=resume)
+            if not run.cua_scope:
                 return {"error": "当前对话没有可控制的电脑操作"}
             adapter = self.cua_adapter or getattr(self.computer, "cua_adapter", None)
             try:
@@ -781,6 +791,10 @@ class ChatService:
                     run.preview_enabled.set()
                 else:
                     run.preview_enabled.clear()
+                if enabled and run.computer_active and run.computer_task_id:
+                    refresh = getattr(getattr(self.computer, "controller", None), "preview_core_task", None)
+                    if callable(refresh):
+                        refresh(run.computer_task_id)
 
     def _client(self, model_id: str):
         if self.client_factory is not None:

@@ -402,6 +402,38 @@ class NativeAdapter:
                 "error": f"Unsupported skill operation: {op}"}
 
 
+def compact_cua_result(result: dict) -> str:
+    """Keep receipts valid JSON within the tool registry's text budget."""
+    import json
+    from rivulet.core import InlineToolResult
+    result = dict(result)
+    image = result.pop("image", None)
+    observation = result.get("observation")
+    if isinstance(observation, dict):
+        observation = dict(observation)
+        # The full candidate list duplicates ui_elements and is needed only
+        # inside Core for routing and verification.
+        observation.pop("uia_candidates", None)
+        if isinstance(observation.get("dom_candidates"), list):
+            observation["dom_candidates"] = observation["dom_candidates"][:40]
+        result["observation"] = observation
+    text = json.dumps(result, ensure_ascii=False)
+    if len(text) > 45000 and isinstance(observation, dict):
+        elements = observation.get("ui_elements")
+        if isinstance(elements, list):
+            observation["ui_elements_truncated"] = True
+            while elements and len(text) > 45000:
+                elements = elements[:len(elements) // 2]
+                observation["ui_elements"] = elements
+                text = json.dumps(result, ensure_ascii=False)
+    if len(text) > 45000:
+        result["observation"] = {"truncated": True}
+        result.pop("details", None)
+        text = json.dumps(result, ensure_ascii=False)
+    uri = "data:image/jpeg;base64," + image if isinstance(image, str) and image else None
+    return InlineToolResult(text, uri)
+
+
 def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity=None,
                               preview_enabled=None) -> list[str]:
     """Register DSH-equivalent CUA tools in the native ToolRegistry."""
@@ -441,7 +473,7 @@ def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity
                          "status": result.get("status", ""),
                          "route": route, "count": count,
                          "verified_ids": verified, "image": image})
-        return __import__("json").dumps(result, ensure_ascii=False)
+        return compact_cua_result(result)
 
     for name, spec in NATIVE_TOOL_DEFS.items():
         registry.register(name, spec["description"], spec["parameters"],

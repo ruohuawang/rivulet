@@ -402,10 +402,33 @@ class NativeAdapter:
                 "error": f"Unsupported skill operation: {op}"}
 
 
-def register_native_cua_tools(registry: Any, adapter: NativeAdapter) -> list[str]:
+def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity=None) -> list[str]:
     """Register DSH-equivalent CUA tools in the native ToolRegistry."""
+    def dispatch(name, args):
+        action = name in ("cua_action", "cua_batch")
+        count = len((args or {}).get("steps") or []) if name == "cua_batch" else int(action)
+        if on_activity:
+            on_activity({"kind": "start" if action else "observe", "tool": name, "count": count})
+        try:
+            result = adapter.execute(name, args)
+        except Exception:
+            if on_activity:
+                on_activity({"kind": "result", "tool": name, "status": "FAILED", "count": count})
+            raise
+        if on_activity:
+            receipts = ((result.get("details") or {}).get("steps") or []
+                        if name == "cua_batch" else [result] if action else [])
+            verified = [r["action_id"] for r in receipts
+                        if r.get("status") == "VERIFIED" and r.get("action_id")]
+            route = next((r.get("route") for r in reversed(receipts) if r.get("route")),
+                         result.get("route", ""))
+            on_activity({"kind": "result", "tool": name,
+                         "status": result.get("status", ""),
+                         "route": route, "count": count,
+                         "verified_ids": verified})
+        return __import__("json").dumps(result, ensure_ascii=False)
+
     for name, spec in NATIVE_TOOL_DEFS.items():
         registry.register(name, spec["description"], spec["parameters"],
-                          lambda args, n=name: __import__("json").dumps(
-                              adapter.execute(n, args), ensure_ascii=False))
+                          lambda args, n=name: dispatch(n, args))
     return list(NATIVE_TOOL_DEFS)

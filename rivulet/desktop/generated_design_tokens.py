@@ -2,11 +2,11 @@
 TOKEN_VERSION = 1
 DESIGN_TOKENS = {
   "light": {
-    "canvas": "#F1F5F2",
-    "surface": "#FCFDFC",
-    "surface-secondary": "#E5EEE8",
-    "surface-hover": "#EAF2EC",
-    "surface-pressed": "#DDEBE1",
+    "canvas": "#E5EEE8",
+    "surface": "#EFF4F0",
+    "surface-secondary": "#DCE8E0",
+    "surface-hover": "#D5E5DA",
+    "surface-pressed": "#C9DED0",
     "elevated": "#FFFFFF",
     "text-primary": "#20332A",
     "text-secondary": "#456B58",
@@ -18,9 +18,9 @@ DESIGN_TOKENS = {
     "focusRing": "#34765C",
     "accent": "#28765A",
     "accent-hover": "#2A6049",
-    "accent-fill": "#9FD5BC",
-    "accent-fill-hover": "#8FC9AF",
-    "accent-on": "#173D2B",
+    "accent-fill": "#28765A",
+    "accent-fill-hover": "#2A6049",
+    "accent-on": "#FFFFFF",
     "accent-soft": "#D9EDE2",
     "focus": "#34765C",
     "danger": "#A33C43",
@@ -59,8 +59,8 @@ MATERIAL_TOKENS = {
     "l0": {
       "fill": {
         "type": "gradient",
-        "from": "#F1F5F2",
-        "to": "#E6EEE8",
+        "from": "#E5EEE8",
+        "to": "#DCE8E0",
         "angle": 165
       },
       "alpha": 1,
@@ -70,7 +70,7 @@ MATERIAL_TOKENS = {
       "shadow": "none"
     },
     "l1": {
-      "fill": "#FCFDFC",
+      "fill": "#EFF4F0",
       "alpha": 0.94,
       "border": "#D3E2D8",
       "radius": 14,
@@ -78,7 +78,7 @@ MATERIAL_TOKENS = {
       "shadow": "0 1px 3px rgba(32, 61, 48, 0.06)"
     },
     "l2": {
-      "fill": "#E5EEE8",
+      "fill": "#DCE8E0",
       "alpha": 0.82,
       "border": "#D3E2D8",
       "radius": 14,
@@ -270,7 +270,7 @@ MOTION_TOKENS = {
   "reduced-motion-supported": True
 }
 FONT_TOKENS = {
-  "ui": "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, system-ui, sans-serif",
+  "ui": "Segoe UI Variable, Segoe UI, Noto Sans CJK SC, Microsoft YaHei UI, system-ui, sans-serif",
   "code": "Cascadia Code, JetBrains Mono, Consolas, monospace"
 }
 FLOW_TOKENS = {

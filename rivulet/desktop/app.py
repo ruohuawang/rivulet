@@ -1240,8 +1240,13 @@ class DesktopApp:
         if self._daemon_client is None or self._v3_workbench is None:
             return
         client = self._daemon_client
+        selected = self._v3_workbench._selected_task_id()
         def poll():
-            return {key: client.v3_get(key).get("items") or [] for key in ("tasks", "approvals", "inbox")}
+            state = {key: client.v3_get(key).get("items") or []
+                     for key in ("tasks", "approvals", "inbox")}
+            state["runs"] = (client.v3_get(f"tasks/{selected}/runs").get("items") or []
+                             if selected else [])
+            return state
         def received(value, error, _):
             if not error and self._v3_workbench is not None:
                 self._v3_workbench.set_state(**value)

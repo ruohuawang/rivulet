@@ -10,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QVBoxLayout,
     QWidget,
 )
@@ -44,7 +44,10 @@ class TeachDialog(QDialog):
         self._completion = _Completion(self)
         self._completion.finished.connect(self._finished)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("示范学习"))
+        title = QLabel("示范学习")
+        title.setObjectName("Title")
+        layout.addWidget(title)
+        layout.addWidget(QLabel("录制  /  审阅  /  编辑技能  /  注册"))
         layout.addWidget(QLabel("选择目标窗口后开始录制。录制仅收集该窗口的输入，文本值需要在技能参数中填写。"))
         form = QFormLayout()
         self.goal = QLineEdit()
@@ -72,33 +75,37 @@ class TeachDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         split = QSplitter(Qt.Orientation.Horizontal)
-        self.timeline = QListWidget()
-        self.timeline.currentRowChanged.connect(self.show_frame)
-        split.addWidget(self.timeline)
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
+        review = QWidget()
+        review_layout = QVBoxLayout(review)
+        review_layout.addWidget(QLabel("示范窗口与时间轴"))
         self.preview = QLabel("选择时间轴中的步骤查看证据")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumHeight(120)
-        right_layout.addWidget(self.preview, 1)
+        self.preview.setMinimumHeight(160)
+        review_layout.addWidget(self.preview, 2)
+        self.timeline = QListWidget(review)
+        self.timeline.currentRowChanged.connect(self.show_frame)
+        review_layout.addWidget(self.timeline, 1)
+        split.addWidget(review)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
         right_layout.addWidget(QLabel("技能草稿（可编辑 JSON，视频步骤需补充语义目标与动作）"))
         self.editor = QPlainTextEdit()
         right_layout.addWidget(self.editor, 2)
         split.addWidget(right)
-        split.setSizes([260, 620])
+        split.setSizes([440, 420])
         layout.addWidget(split, 1)
-        draft_row = QHBoxLayout()
+        draft_row = QGridLayout()
         self.skill_id = QLineEdit()
         self.skill_id.setPlaceholderText("技能 ID，例如 export_csv")
-        draft_row.addWidget(self.skill_id, 1)
-        for label, callback in (("AI 理解视频", self.interpret_video),
+        draft_row.addWidget(self.skill_id, 0, 0, 1, 2)
+        for index, (label, callback) in enumerate((("AI 理解视频", self.interpret_video),
                                 ("标注视频步骤", self.annotate), ("设置步骤验证", self.set_expectation),
                                 ("生成草稿", self.make_draft), ("保存草稿", self.save_draft),
-                                ("试运行并验证", self.trial), ("技能版本", self.versions)):
+                                ("试运行并验证", self.trial), ("技能版本", self.versions))):
             button = QPushButton(label)
             button.clicked.connect(callback)
             self._buttons[label] = button
-            draft_row.addWidget(button)
+            draft_row.addWidget(button, index // 4 + 1, index % 4)
         layout.addLayout(draft_row)
         close_row = QHBoxLayout()
         self.cancel_button = QPushButton("取消试运行")
@@ -228,9 +235,12 @@ class TeachDialog(QDialog):
         if index < 0 or not self._trajectory:
             return
         frames = (self._trajectory.get("frames") if self._trajectory.get("source") == "video"
-                  else self._trajectory.get("state_transitions")) or []
+                  else self._trajectory.get("observed_events")) or []
         frame = frames[index] if index < len(frames) else {}
-        image = frame.get("image") or frame.get("after_frame")
+        evidence = frame.get("evidence") or []
+        image = (frame.get("image") or frame.get("after_frame")
+                 or next((e.get("image") for e in evidence
+                          if isinstance(e, dict) and e.get("image")), None))
         pixmap = QPixmap()
         try:
             if image and pixmap.loadFromData(base64.b64decode(image)):

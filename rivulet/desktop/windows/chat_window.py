@@ -19,6 +19,7 @@ from rivulet.desktop.materials import (
 from rivulet.desktop.orb import BrandOrbWidget, FluidOrbWidget
 from rivulet.desktop.theme import METRICS, palette
 from rivulet.desktop.windows.message_view import MessageView
+from rivulet.desktop.windows.execution_monitor import ExecutionMonitor
 from rivulet.desktop.windows.surface_dialogs import confirm, get_text, choose
 from rivulet.desktop.windows.usage_details import show_usage_details, usage_button_text
 from rivulet.desktop.widgets.popup_menu import SurfaceMenu
@@ -267,7 +268,7 @@ class ChatWindow(QWidget):
                                         parent=sidebar)
         self._brand_orb.setAccessibleName("Rivulet Organic Flow 标识")
         brand_row.addWidget(self._brand_orb)
-        brand = QLabel("rivulet")
+        brand = QLabel("Rivulet")
         brand.setObjectName("ChatBrand")
         brand.setMinimumHeight(38)
         brand_row.addWidget(brand, 1)
@@ -276,6 +277,14 @@ class ChatWindow(QWidget):
         new.setObjectName("ChatNew")
         new.clicked.connect(self._new_conversation)
         side.addWidget(new)
+        tasks = QPushButton("任务工作台", sidebar)
+        tasks.setObjectName("ChatTasks")
+        tasks.clicked.connect(self.taskWorkbenchRequested.emit)
+        side.addWidget(tasks)
+        teach = QPushButton("Teach 技能库", sidebar)
+        teach.setObjectName("ChatTasks")
+        teach.clicked.connect(self._open_teach)
+        side.addWidget(teach)
         section = QLabel("项目")
         section.setObjectName("ChatSection")
         side.addWidget(section)
@@ -477,6 +486,28 @@ class ChatWindow(QWidget):
         comp.addWidget(self._status)
         layout.addWidget(composer)
         root.addWidget(main, 1)
+        self._monitor = ExecutionMonitor(self)
+        self._monitor.pauseRequested.connect(self._control_monitor)
+        self._monitor.takeoverRequested.connect(self._takeover_monitor)
+        root.addWidget(self._monitor)
+        self._monitor_compact = False
+
+    def _control_monitor(self, resume):
+        result = self.service.control_cua(self._busy_request_id, resume=resume)
+        if "error" in result:
+            self._status.setText(str(result["error"]))
+            return False
+        self._monitor.set_paused(not resume)
+        return True
+
+    def _takeover_monitor(self):
+        if self._control_monitor(False):
+            self.quickInputRequested.emit()
+
+    def _open_teach(self, _checked=False):
+        from rivulet.desktop.windows.teach_dialog import TeachDialog
+        TeachDialog(self, theme=self._theme,
+                    composition=getattr(self.service, "cua_composition", None)).exec()
 
     def eventFilter(self, obj, event):
         if obj is self._input and event.type() == QEvent.Type.InputMethod:
@@ -498,6 +529,12 @@ class ChatWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "_monitor"):
+            compact = self.width() < 940
+            if compact != self._monitor_compact:
+                self._monitor_compact = compact
+                self._monitor.expanded = not compact
+                self._monitor._layout_panel()
         if hasattr(self, "_sidebar"):
             # 侧栏始终保持契约 220–240 DIP；窄窗口先收起次要按钮。
             self._sidebar.setFixedWidth(
@@ -613,6 +650,13 @@ class ChatWindow(QWidget):
             QWidget#ChatViewport, QWidget#ChatMessageHost {{ background: {c['background']}; border: none; }}
             QWidget#ChatWelcomeRow, QWidget#ChatMessageRow {{ background: transparent; border: none; }}
             QFrame#ChatSidebar {{ background: {panel_gradient(name, 2)}; border: 1px solid {deco}; border-radius: 18px; }}
+            QFrame#ChatMonitor {{ background: {panel_gradient(name, 2)}; border: 1px solid {deco}; border-radius: 18px; }}
+            QFrame#ChatMonitor QPushButton {{ background: {c['surface_secondary']}; color: {c['text']};
+                border: 1px solid {deco}; border-radius: 9px; padding: 5px; }}
+            QFrame#ChatMonitor QPushButton:hover {{ background: {c['surface_hover']}; border-color: {control}; }}
+            QFrame#ChatMonitor QPushButton:disabled {{ color: {c['muted']}; background: transparent; }}
+            QFrame#ChatMonitor QPushButton:focus {{ border-color: {ring}; }}
+            QLabel#MonitorStatus {{ color: {c['accent']}; font-weight: 600; padding: 5px 0; }}
             QLabel#ChatBrand {{ color: {c['text']}; font-size: 20px; font-weight: 600; padding-left: 0; }}
             QLabel#ChatTitle {{ font-size: 24px; font-weight: 600; }}
             QLabel#ChatEyebrow {{ color: {c['muted']}; font-size: 12px; font-weight: 500; }}
@@ -763,6 +807,8 @@ class ChatWindow(QWidget):
         old_cid = self._conversation_id
         self._drafts[self._draft_key] = self._input.toPlainText()
         self._conversation_id = cid
+        if hasattr(self, "_monitor"):
+            self._monitor.setVisible(not self._busy_id or cid == self._busy_id)
         for action in self._conversation_actions:
             action.setEnabled(bool(cid))
         self._draft_key = cid or f"new:{self._project_id}"
@@ -1290,6 +1336,7 @@ class ChatWindow(QWidget):
         cid = event.get("conversation_id", "")
         kind = event.get("type", "")
         if kind == "accepted":
+            self._monitor.set_active(True)
             self._cacheable_cid = None
             self._evict_view_cache(cid)
             self._busy_id = cid
@@ -1312,8 +1359,11 @@ class ChatWindow(QWidget):
                 self._load_conversations(cid)
             return
         if kind == "progress":
+            status = event.get("status", "正在执行…")
+            if isinstance(status, dict):
+                self._monitor.activity(status)
+                return
             if cid == self._conversation_id:
-                status = event.get("status", "正在执行…")
                 self._status.setText(status)
                 if self._stream_label and not self._stream_text:
                     self._stream_label.set_content(status, streaming=True)
@@ -1330,6 +1380,8 @@ class ChatWindow(QWidget):
                     QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
             return
         if kind in ("finished", "failed", "cancelled"):
+            self._monitor.set_active(False)
+            self._monitor.show()
             self._evict_view_cache(cid)
             self._busy_id = ""
             self._busy_request_id = ""

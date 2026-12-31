@@ -642,6 +642,7 @@ class ChatRun:
     retry_cancel: threading.Event = field(default_factory=threading.Event)
     detach: threading.Event = field(default_factory=threading.Event)
     computer_active: bool = False
+    cua_scope: object = None
 
 
 class _ComputerDetached(RuntimeError):
@@ -741,6 +742,19 @@ class ChatService:
     def active(self) -> ChatRun | None:
         with self._lock:
             return self._active
+
+    def control_cua(self, request_id: str, *, resume: bool = False) -> dict:
+        """Control only the native CUA scope owned by this chat request."""
+        with self._lock:
+            run = self._active
+            if not run or run.id != request_id or not run.cua_scope or run.cancel.is_set():
+                return {"error": "当前对话没有可控制的电脑操作"}
+            adapter = self.cua_adapter or getattr(self.computer, "cua_adapter", None)
+            try:
+                return (adapter.service.resume(run.cua_scope) if resume
+                        else adapter.service.pause(run.cua_scope))
+            except Exception as exc:
+                return {"error": str(exc)}
 
     def _client(self, model_id: str):
         if self.client_factory is not None:
@@ -921,7 +935,12 @@ class ChatService:
                         from rivulet.desktop.native_adapter import register_native_cua_tools
                         scoped = adapter.with_scope(conversation_id=run.conversation_id, run_id=rid,
                                                     cancel=run.cancel.is_set)
-                        core_tools = set(register_native_cua_tools(registry, scoped))
+                        run.cua_scope = scoped.scope
+                        def report_cua(activity):
+                            if run.progress:
+                                run.progress(activity)
+                        core_tools = set(register_native_cua_tools(
+                            registry, scoped, on_activity=report_cua))
                         service = getattr(scoped, "service", None)
                         if service is not None and hasattr(service, "bind_cancel"):
                             service.bind_cancel(scoped.scope, run.cancel.is_set)
@@ -1015,6 +1034,7 @@ class ChatService:
                         service.release_scope(scope)
                 except Exception:
                     pass
+            run.cua_scope = None
             if guard is not None:
                 guard.close()
             with self._lock:

@@ -57,6 +57,7 @@ class DesktopController:
         # adapter was configured at all; unknown state never auto-falls back.
         self.stream_compat = stream_compat
         self._core_tasks: Dict[str, dict] = {}
+        self._core_results: Dict[str, dict] = {}
         self._core_lock = threading.Lock()
         self.bridge = bridge
         self.policy = policy or PermissionPolicy(resolve_workspace_dir())
@@ -116,6 +117,18 @@ class DesktopController:
     def core_task_ids(self) -> List[str]:
         with self._core_lock:
             return list(self._core_tasks)
+
+    def core_task_status(self, task_id: str) -> Optional[dict]:
+        """Status of a controller-owned shared-Core task (works in daemon mode)."""
+        tid = str(task_id or "")
+        with self._core_lock:
+            result = self._core_results.get(tid)
+            if result is not None:
+                return dict(result)
+            record = self._core_tasks.get(tid)
+        if record is not None:
+            return {"task_id": tid, "status": "running"}
+        return None
 
     @staticmethod
     def _core_cancelled(record: dict) -> bool:
@@ -499,18 +512,22 @@ class DesktopController:
                 composition.release_task(scope)
             except Exception:
                 pass
-            with self._core_lock:
-                self._core_tasks.pop(tid, None)
-            if status == "error" and error:
-                self._emit_controller_event("task.error", {
-                    "task_id": tid, "error": error, "route": "shared_cua_core"})
-            self._emit_controller_event("task.done", {
+            result = {
                 "task_id": tid, "task": record["task"], "status": status,
                 "summary": summary, "steps": steps, "elapsed": elapsed,
                 "error": error, "retry_safe": False, "dispatched": False,
                 "stop_reason": "cancelled" if status == "stopped" else "",
                 "route": "shared_cua_core", "backend": "shared_cua_core",
-            })
+            }
+            with self._core_lock:
+                self._core_tasks.pop(tid, None)
+                self._core_results[tid] = dict(result)
+                while len(self._core_results) > 64:
+                    self._core_results.pop(next(iter(self._core_results)), None)
+            if status == "error" and error:
+                self._emit_controller_event("task.error", {
+                    "task_id": tid, "error": error, "route": "shared_cua_core"})
+            self._emit_controller_event("task.done", result)
             done = getattr(self.runtime, "_done_events", {}).get(tid)
             if done is not None:
                 try:

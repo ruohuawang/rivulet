@@ -107,21 +107,37 @@ class ChatComputer:
                     if not cancel_failed or (retry_cancel and retry_cancel.is_set()):
                         if retry_cancel:
                             retry_cancel.clear()
+                        stopping_sent = False
+                        core_cancel = getattr(self.controller, "cancel_task", None)
                         try:
-                            stopping_sent = bool(runtime.cancel_task(tid))
+                            if callable(core_cancel):
+                                stopping_sent = bool(core_cancel(tid, reason="chat_cancel"))
                         except (OSError, RuntimeError, ValueError):
                             stopping_sent = False
+                        if not stopping_sent:
+                            try:
+                                stopping_sent = bool(runtime.cancel_task(tid))
+                            except (OSError, RuntimeError, ValueError):
+                                stopping_sent = False
                         cancel_failed = not stopping_sent
                         if cancel_failed:
                             notify("停止请求发送失败，请重试停止")
                 if time.monotonic() >= next_query:
                     next_query = time.monotonic() + 2
                     try:
-                        if hasattr(runtime, "task_status"):
-                            state = runtime.task_status(tid)
-                        else:
-                            status = runtime.status()
-                            state = status.get("last_result") or {}
+                        state = None
+                        core_status = getattr(self.controller, "core_task_status", None)
+                        if callable(core_status):
+                            try:
+                                state = core_status(tid)
+                            except Exception:
+                                state = None
+                        if not state:
+                            if hasattr(runtime, "task_status"):
+                                state = runtime.task_status(tid)
+                            else:
+                                status = runtime.status()
+                                state = status.get("last_result") or {}
                         if state and state.get("task_id") == tid:
                             rid = state.get("run_id")
                             with condition:

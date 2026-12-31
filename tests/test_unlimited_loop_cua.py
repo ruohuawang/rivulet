@@ -73,3 +73,53 @@ def test_observation_timeout_preserves_code_and_cancellation():
         raise BackgroundError("CANCELLED", "cancelled")
     service.observation = SimpleNamespace(observe=cancel)
     assert service.observe(object()).status == "CANCELLED"
+
+def test_chat_service_passes_selected_client_to_core(tmp_path):
+    import json
+    from rivulet.desktop.chat import ChatService, ChatStore
+
+    class Model:
+        def __init__(self):
+            self.client = self
+            self.calls = 0
+
+        def chat_stream(self, messages, tools=None, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResponse(tool_calls=[ToolCallPayload(
+                    "call", "computer_task", json.dumps({"goal": "打开浏览器"}))])
+            return LLMResponse(content="已完成", stop_reason="stop")
+
+    class Runtime:
+        def next_task_id(self):
+            return "task"
+
+        def subscribe(self, callback):
+            self.callback = callback
+            return lambda: None
+
+    class Controller:
+        runtime = Runtime()
+        def submit(self, draft, **kwargs):
+            self.client = kwargs["model_client"]
+            self.runtime.callback({"type": "task.done", "data": {
+                "task_id": "task", "status": "done", "summary": "已完成"}})
+            return "task"
+
+    model, controller = Model(), Controller()
+    store = ChatStore(tmp_path / "chat.sqlite3")
+    cid = store.create_conversation("default", "test")
+    service = ChatService(store, client_factory=lambda _: model, computer=ChatComputer(controller))
+    assert service.reply(cid, "打开浏览器", "test") == "已完成"
+    assert controller.client is model
+
+
+def test_incomplete_tree_cannot_claim_unique_target():
+    service = SharedCuaService.__new__(SharedCuaService)
+    service.observe = lambda *a, **k: SimpleNamespace(
+        status="VERIFIED", route="uia", mode="semantic", capability="uia",
+        token="token", frame=None, elapsed_ms=1,
+        observation={"uia_complete": False, "ui_elements": [{"name": "Button"}]})
+    receipt = service.find(object(), {"name": "Button"})
+    assert receipt.status == "UNKNOWN"
+    assert receipt.reason_code == "UIA_INCOMPLETE"

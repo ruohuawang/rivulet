@@ -13,7 +13,7 @@ from rivulet.desktop.theme import build_qss
 from rivulet.desktop.windows.chat_window import ChatWindow
 
 
-def test_user_and_assistant_share_bubble_dimensions(tmp_path):
+def test_user_bubble_is_compact_and_assistant_uses_reading_width(tmp_path):
     from PySide6.QtWidgets import QFrame
     app = QApplication.instance() or QApplication([])
     window = ChatWindow(ChatStore(tmp_path / "bubbles.sqlite3"))
@@ -28,8 +28,10 @@ def test_user_and_assistant_share_bubble_dimensions(tmp_path):
     user = window.findChild(QFrame, "UserBubble")
     replies = window.findChildren(QFrame, "AssistantBubble")
     assert user is not None and len(replies) == 2
-    assert all(b.width() == user.width() for b in replies)
-    assert "QFrame#UserBubble, QFrame#AssistantBubble" in window.styleSheet()
+    assert all(b.width() > user.width() for b in replies)
+    assert replies[0].width() == replies[1].width()
+    assert "QFrame#UserBubble" in window.styleSheet()
+    assert "QFrame#AssistantBubble" in window.styleSheet()
     window._exiting = True
     window.close()
 

@@ -131,6 +131,16 @@ class Journal:
             row = self._conn.execute("SELECT MAX(seq) FROM events").fetchone()
         return int(row[0] or 0) if row else 0
 
+    def read_recent(self, task_id: str, limit: int = 100) -> List[Event]:
+        """Return the most recent events for one task in chronological order."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?",
+                (task_id, max(1, min(200, int(limit))))).fetchall()
+        return [Event(event_id=r[0], task_id=r[1], seq=r[2], type=r[3],
+                      source=r[4], timestamp=r[5], payload=json.loads(r[6]),
+                      schema_version=r[7]) for r in reversed(rows)]
+
     def get_state(self, key: str, default: Any = None) -> Any:
         with self._lock:
             row = self._conn.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()

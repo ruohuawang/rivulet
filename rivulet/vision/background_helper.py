@@ -130,7 +130,7 @@ class Automation:
         unknown = element.GetCurrentPattern(pattern_id)
         return unknown.QueryInterface(getattr(self.module, interface)) if unknown else None
 
-    def describe(self, element, origin):
+    def describe(self, element, origin, deadline=None):
         password = bool(element.CurrentIsPassword)
         name = str(element.CurrentName or "")
         sensitive = password or bool(_SENSITIVE.search(name))
@@ -140,6 +140,9 @@ class Automation:
         patterns = []
         if not sensitive:
             for name_key in _PATTERNS:
+                if deadline is not None and time.monotonic() >= deadline:
+                    self.complete = False
+                    break
                 try:
                     if self.pattern(element, name_key):
                         patterns.append(name_key)
@@ -154,11 +157,14 @@ class Automation:
                 "enabled": bool(element.CurrentIsEnabled),
                 "focused": bool(element.CurrentHasKeyboardFocus)}
 
-    def walk(self, hwnd, limit=500, depth=12):
+    def walk(self, hwnd, limit=500, depth=12, deadline=None):
         root = self.uia.ElementFromHandle(int(hwnd))
         queue = [(root, 0)]
         seen = set()
         while queue and len(seen) < limit:
+            if deadline is not None and time.monotonic() >= deadline:
+                self.complete = False
+                break
             element, level = queue.pop(0)
             if not element:
                 continue
@@ -187,9 +193,13 @@ class Automation:
     def tree(self, window):
         result = []
         self.complete = True
-        for element in self.walk(window["hwnd"]):
+        # Semantic snapshots can be partial. Leave time for the helper to
+        # return its result before the host's process deadline. Visual capture
+        # still requires a complete tree to mask sensitive controls.
+        deadline = time.monotonic() + 4.0 if window.get("_semantic_snapshot") else None
+        for element in self.walk(window["hwnd"], deadline=deadline):
             try:
-                result.append(self.describe(element, window["bounds"]))
+                result.append(self.describe(element, window["bounds"], deadline=deadline))
             except Exception:
                 self.complete = False
                 continue
@@ -277,8 +287,9 @@ def process_window(api, request, reuse_mta=False):
         uia_start = time.monotonic_ns()
         if include_uia:
             try:
-                elements, complete = (automation_call(api, "tree", window, reuse_mta=True)
-                                      if reuse_mta else automation_call(api, "tree", window))
+                tree_window = {**window, "_semantic_snapshot": mode == "semantic"}
+                elements, complete = (automation_call(api, "tree", tree_window, reuse_mta=True)
+                                      if reuse_mta else automation_call(api, "tree", tree_window))
                 result["elements"] = elements
                 result["uia_available"] = True
                 result["uia_complete"] = complete

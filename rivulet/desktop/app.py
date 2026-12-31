@@ -508,7 +508,8 @@ class DesktopApp:
             cua_composition=getattr(self, "_cua_composition", None))
         self._chat_window = ChatWindow(
             chat_store, theme=self.theme, service=self._chat_service)
-        self._chat_window.taskWorkbenchRequested.connect(self._open_workbench)
+        self._chat_window.taskWorkbenchRequested.connect(self._open_v3_workbench)
+        self._chat_window.automationRequested.connect(self._open_automation_workspace)
         self._chat_window.quickInputRequested.connect(self._open_quick_input)
         self._settings = SettingsWindow(
             theme=self.theme, always_on_top=self._always_on_top,
@@ -1223,6 +1224,7 @@ class DesktopApp:
             from rivulet.desktop.windows.v3_workbench import V3Workbench
             from rivulet.canvas import available as canvas_available
             self._v3_workbench = V3Workbench(theme=self.theme, canvas_available=canvas_available())
+            self._v3_workbench.workspaceRequested.connect(self._open_workspace_destination)
             self._v3_workbench.commandRequested.connect(self._on_v3_command)
             self._v3_workbench.browserLaunchRequested.connect(self._on_v3_browser_launch)
             self._v3_workbench.openCanvasRequested.connect(lambda _tid: self._on_v3_browser_launch())
@@ -1235,13 +1237,37 @@ class DesktopApp:
         self._v3_workbench.show()
         self._v3_workbench.raise_()
 
+    def _open_workspace_destination(self, destination):
+        if destination == "chat":
+            self._open_chat()
+        elif destination == "teach":
+            self._open_chat()
+            self._chat_window._open_teach()
+        elif destination == "knowledge":
+            self._open_chat()
+            self._chat_window._open_capabilities(tab=1)
+        elif destination == "automation":
+            self._open_automation_workspace()
+
+    def _open_automation_workspace(self):
+        self._open_v3_workbench()
+        self._v3_workbench._nav.setCurrentRow(4)
+
     def _poll_v3_state(self):
         """从 daemon 的 /v3/* 读取投影；任何异常仅静默跳过，不阻塞其它页面。"""
         if self._daemon_client is None or self._v3_workbench is None:
             return
         client = self._daemon_client
+        selected = self._v3_workbench._selected_task_id()
         def poll():
-            return {key: client.v3_get(key).get("items") or [] for key in ("tasks", "approvals", "inbox")}
+            state = {key: client.v3_get(key).get("items") or []
+                     for key in ("tasks", "approvals", "inbox")}
+            state["runs"] = (client.v3_get(f"tasks/{selected}/runs").get("items") or []
+                             if selected else [])
+            state["events"] = (client.v3_get(f"tasks/{selected}/events").get("items") or []
+                               if selected else [])
+            state["workflows"] = client.v3_get("workflows").get("items") or []
+            return state
         def received(value, error, _):
             if not error and self._v3_workbench is not None:
                 self._v3_workbench.set_state(**value)
@@ -1249,6 +1275,8 @@ class DesktopApp:
 
     def _on_v3_command(self, envelope: dict):
         if self._daemon_client is None:
+            if self._v3_workbench is not None:
+                self._v3_workbench._status.setText("后台服务尚未连接，无法提交任务命令。")
             return
         client = self._daemon_client
         def completed(value, error, _):

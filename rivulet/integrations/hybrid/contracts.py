@@ -479,7 +479,7 @@ class UnifiedReceipt:
     image: Optional[str] = None
     observation: Optional[dict] = None
     details: dict[str, Any] = field(default_factory=dict)
-    metrics: Optional[ObservationMetrics] = None
+    metrics: Optional[ObservationMetrics | dict] = None
     elapsed_ms: float = 0.0
 
     def to_dict(self) -> dict:
@@ -497,5 +497,7 @@ class UnifiedReceipt:
         if self.image is not None:
             out["image"] = self.image
         if self.metrics is not None:
-            out["metrics"] = self.metrics.to_log_dict()
+            # The shared service keeps already-redacted metric snapshots.
+            out["metrics"] = (self.metrics.to_log_dict() if isinstance(self.metrics, ObservationMetrics)
+                              else dict(self.metrics))
         return out

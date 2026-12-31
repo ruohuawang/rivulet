@@ -16,7 +16,7 @@ class ChatComputer:
         self.controller = controller
 
     def run(self, goal, cancel, progress=None, attachments=(), *, bind=None,
-            retry_cancel=None, detach=None):
+            retry_cancel=None, detach=None, model_client=None, preview_enabled=None):
         runtime = self.controller.runtime
         tid = runtime.next_task_id()
         if cancel.is_set():
@@ -29,7 +29,10 @@ class ChatComputer:
         # terminal event arriving before submit returns can be matched safely.
         return self._track(tid, cancel, progress, retry_cancel, detach,
             submit=lambda: self.controller.submit(TaskDraft(text=goal,
-                attachments=tuple(attachments)), source="chat", task_id=tid))
+                attachments=tuple(attachments)), source="chat", task_id=tid,
+                **({"model_client": model_client} if model_client is not None else {}),
+                **({"on_activity": progress, "preview_enabled": preview_enabled}
+                   if progress is not None else {})))
 
     def resume(self, tid, cancel, progress=None, *, retry_cancel=None, detach=None):
         return self._track(tid, cancel, progress, retry_cancel, detach)

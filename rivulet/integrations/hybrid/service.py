@@ -25,6 +25,7 @@ import uuid
 from typing import Any, Callable, Optional
 
 from rivulet.integrations.cua_schema import OBSERVATION_TTL_S
+from rivulet.vision.background_win32 import BackgroundError
 from rivulet.integrations.hybrid.authorization import (
     CORE_VERSION, HostAuthorization, controlled_state_dir, normalize_origin,
 )
@@ -348,6 +349,25 @@ class SharedCuaService:
             fresh_observation=True)
 
     # ── desktop capabilities ───────────────────────────────────────
+    def preview_window(self, scope: HostScope) -> str:
+        """Read an authorized window for an opt-in local UI preview.
+
+        This does not publish an observation or replace the action token.
+        """
+        import base64
+        if self._scope_cancelled(scope) or self.provider is None:
+            return ""
+        window = self._fresh_window(scope)
+        if not self.authorization_for(scope).is_authorized(window):
+            return ""
+        observed = self.provider.observe(
+            # The user explicitly enables this local-only preview. It is never
+            # returned as a model observation or stored in the activity history.
+            window, max_edge=800, quality=65, include_uia=False, mode="full",
+            region=None, allow_unmasked=True, cancelled=lambda: self._scope_cancelled(scope))
+        frame = getattr(observed, "frame", None)
+        return base64.b64encode(frame.jpeg).decode("ascii") if frame else ""
+
     def select(self, scope: HostScope, hwnd: Any) -> UnifiedReceipt:
         started = time.monotonic()
         if self._scope_cancelled(scope):
@@ -422,14 +442,34 @@ class SharedCuaService:
             return self._receipt(status=status, code=exc.code, error=exc.message,
                                  reason_code=exc.code,
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
+        except BackgroundError as exc:
+            code = exc.code if exc.code in ("TIMEOUT", "CANCELLED", "STALE_OBSERVATION",
+                                            "BLOCKED_POLICY", "NO_DESKTOP",
+                                            "INVALID_PARAMETERS") else "WORKER_ERROR"
+            if exc.code == "SENSITIVE_MASK_INCOMPLETE":
+                code = "CAPABILITY_UNAVAILABLE"
+            return self._receipt(status="CANCELLED" if code == "CANCELLED" else "FAILED",
+                                 code=code, error=str(exc),
+                                 reason_code="CANCELLED" if code == "CANCELLED" else "CAPABILITY_UNAVAILABLE",
+                                 details={"stage": "window_observation", "backend_code": exc.code,
+                                          "dispatched": exc.dispatched},
+                                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except Exception as exc:
             return self._receipt(status="FAILED", code="WORKER_ERROR", error=str(exc),
+                                 reason_code="CAPABILITY_UNAVAILABLE",
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
 
     def find(self, scope: HostScope, semantic_target: dict) -> UnifiedReceipt:
         obs = self.observe(scope, ObservationRequest(), target=semantic_target)
         if obs.status != "VERIFIED":
             return obs
+        if not (obs.observation or {}).get("uia_complete", False):
+            return self._receipt(
+                status="UNKNOWN", code="STALE_OBSERVATION", route=obs.route,
+                reason="The accessibility tree is incomplete; target uniqueness is unknown.",
+                reason_code="UIA_INCOMPLETE", mode=obs.mode,
+                capability=obs.capability, token=obs.token, frame=obs.frame,
+                details={"matches": None, "ambiguous": True}, elapsed_ms=obs.elapsed_ms)
         elements = (obs.observation or {}).get("ui_elements") or []
         keys = {"automation_id": ("automation_id",), "name": ("name",),
                 "control_type": ("control_type", "role"), "role": ("role",)}
@@ -609,9 +649,9 @@ class SharedCuaService:
         for index, step in enumerate(steps):
             if self._scope_cancelled(scope):
                 break
-            obs = self.observe(scope, ObservationRequest(), target=step.get("semantic_target"))
+            obs = self.find(scope, step.get("semantic_target") or {})
             matches = (obs.observation or {}).get("ui_elements") or []
-            if len(matches) != 1:
+            if obs.status != "VERIFIED" or len(matches) != 1:
                 return self._receipt(status="FAILED" if receipts else "NOT_EXECUTED",
                                      code="STALE_OBSERVATION",
                                      error="Target missing or ambiguous",
@@ -638,20 +678,28 @@ class SharedCuaService:
             return obs
         check = self._check_expectation(obs.observation, expectation or {}, scope=scope)
         status = "VERIFIED" if check is True else "FAILED" if check is False else "UNKNOWN"
+        recovery_result = None
+        pending = self.recovery.unresolved(scope, self._identity(self._fresh_window(scope)))
         if check is True and previous_action_id:
             rec = self.recovery.recover(
                 scope, previous_action_id, fresh_observation=obs.observation,
                 expectation=expectation or {}, verifier=verifier,
                 window_identity=self._identity(self._fresh_window(scope)),
                 verifier_context={"base_dir": str(self.state_dir)})
-            status = "VERIFIED" if rec.get("status") == "VERIFIED" else status
+            recovery_result = rec.get("code")
+            status = "VERIFIED" if rec.get("status") == "VERIFIED" else "UNKNOWN"
+        elif pending:
+            # A true observation alone does not resolve a dispatched action.
+            status = "UNKNOWN"
         return self._receipt(status=status,
                              code="OK" if status == "VERIFIED" else "VERIFICATION_FAILED",
                              route=obs.route, reason=obs.reason,
                              reason_code=obs.reason_code, mode=obs.mode,
                              capability=obs.capability, token=obs.token,
                              frame=obs.frame, observation=obs.observation,
-                             details={"expectation": check},
+                             details={"expectation": check, "recovery_code": recovery_result,
+                                      "pending_action_ids": [r.action_id for r in pending]
+                                      if status != "VERIFIED" else []},
                              elapsed_ms=round((time.monotonic() - started) * 1000.0, 3),
                              metrics=self._metrics[-1] if self._metrics else None)
 

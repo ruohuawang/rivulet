@@ -402,10 +402,80 @@ class NativeAdapter:
                 "error": f"Unsupported skill operation: {op}"}
 
 
-def register_native_cua_tools(registry: Any, adapter: NativeAdapter) -> list[str]:
+def compact_cua_result(result: dict) -> str:
+    """Keep receipts valid JSON within the tool registry's text budget."""
+    import json
+    from rivulet.core import InlineToolResult
+    result = dict(result)
+    image = result.pop("image", None)
+    observation = result.get("observation")
+    if isinstance(observation, dict):
+        observation = dict(observation)
+        # The full candidate list duplicates ui_elements and is needed only
+        # inside Core for routing and verification.
+        observation.pop("uia_candidates", None)
+        if isinstance(observation.get("dom_candidates"), list):
+            observation["dom_candidates"] = observation["dom_candidates"][:40]
+        result["observation"] = observation
+    text = json.dumps(result, ensure_ascii=False)
+    if len(text) > 45000 and isinstance(observation, dict):
+        elements = observation.get("ui_elements")
+        if isinstance(elements, list):
+            observation["ui_elements_truncated"] = True
+            while elements and len(text) > 45000:
+                elements = elements[:len(elements) // 2]
+                observation["ui_elements"] = elements
+                text = json.dumps(result, ensure_ascii=False)
+    if len(text) > 45000:
+        result["observation"] = {"truncated": True}
+        result.pop("details", None)
+        text = json.dumps(result, ensure_ascii=False)
+    uri = "data:image/jpeg;base64," + image if isinstance(image, str) and image else None
+    return InlineToolResult(text, uri)
+
+
+def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity=None,
+                              preview_enabled=None) -> list[str]:
     """Register DSH-equivalent CUA tools in the native ToolRegistry."""
+    import time
+    last_preview = 0.0
+
+    def dispatch(name, args):
+        nonlocal last_preview
+        action = name in ("cua_action", "cua_batch")
+        count = len((args or {}).get("steps") or []) if name == "cua_batch" else int(action)
+        if on_activity:
+            on_activity({"kind": "start" if action else "observe", "tool": name, "count": count})
+        try:
+            result = adapter.execute(name, args)
+        except Exception:
+            if on_activity:
+                on_activity({"kind": "result", "tool": name, "status": "FAILED", "count": count})
+            raise
+        if on_activity:
+            receipts = ((result.get("details") or {}).get("steps") or []
+                        if name == "cua_batch" else [result] if action else [])
+            verified = [r["action_id"] for r in receipts
+                        if r.get("status") == "VERIFIED" and r.get("action_id")]
+            route = next((r.get("route") for r in reversed(receipts) if r.get("route")),
+                         result.get("route", ""))
+            image = ""
+            if (preview_enabled and preview_enabled() and result.get("status") == "VERIFIED"
+                    and name in ("cua_window_select", "cua_observe", "cua_action", "cua_batch", "cua_verify")
+                    and time.monotonic() - last_preview >= 1.0):
+                last_preview = time.monotonic()
+                try:
+                    image = adapter.service.preview_window(adapter.scope)
+                except Exception:
+                    # A preview failure must never change an action receipt.
+                    image = ""
+            on_activity({"kind": "result", "tool": name,
+                         "status": result.get("status", ""),
+                         "route": route, "count": count,
+                         "verified_ids": verified, "image": image})
+        return compact_cua_result(result)
+
     for name, spec in NATIVE_TOOL_DEFS.items():
         registry.register(name, spec["description"], spec["parameters"],
-                          lambda args, n=name: __import__("json").dumps(
-                              adapter.execute(n, args), ensure_ascii=False))
+                          lambda args, n=name: dispatch(n, args))
     return list(NATIVE_TOOL_DEFS)

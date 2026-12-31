@@ -57,7 +57,7 @@ llm:
 home_path: ""
 
 agent:
-  max_turns: 100
+  # max_turns: 100  # 可选；缺省不限制 AgentLoop 轮数
   compact_ratio: 0.8
 
 tools:

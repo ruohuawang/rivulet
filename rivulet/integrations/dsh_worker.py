@@ -26,6 +26,7 @@ from rivulet.integrations.cua_schema import (
     CuaError,
     validate_action_params,
 )
+from rivulet.integrations.hybrid.contracts import CoreError
 from rivulet.integrations.dsh_lease import DesktopLease
 from rivulet.integrations.dsh_perception import ObservationRing
 from rivulet.integrations.dsh_state import TaskStateStore
@@ -41,6 +42,8 @@ CAPABILITIES = (
     "screenshot", "observe", "wait_for_change", "verify",
     "click", "right_click", "double_click", "move", "drag", "scroll", "type", "key",
     "observation_tokens", "lease", "state", "ring", "heartbeat", "teach", "skill",
+    "hybrid_core", "route", "capability_routing", "browser", "teach_full",
+    "skill_runtime", "version_check",
 )
 
 
@@ -453,6 +456,12 @@ class DshWorker:
                                       error="unsupported protocol",
                                       details={"protocol": message.get("protocol"),
                                                "supported": PROTOCOL_VERSION})
+            peer_version = message.get("version")
+            if peer_version is not None and str(peer_version) != str(RIVULET_VERSION):
+                return self._response(message, code="VERSION_MISMATCH",
+                                      error="Rivulet CUA Core version mismatch; explicit upgrade required",
+                                      details={"host_version": peer_version,
+                                               "core_version": RIVULET_VERSION})
             return self._response(message, code="OK",
                                   protocol=PROTOCOL_VERSION, version=RIVULET_VERSION)
         return self._response(message, code="WORKER_ERROR", error="unknown message type")
@@ -574,6 +583,8 @@ class DshWorker:
                 raise
             if self.context.background:
                 self._recording_session = params["_session_id"]
+            from rivulet.integrations.hybrid.teach import CAPTURE_LIMITS
+            recording["limits"] = dict(CAPTURE_LIMITS)
             return {"recording": self._recording_summary(recording) if self.context.background else recording, "code": "OK"}
         if self.context.background and op in ("record_input", "record_event"):
             raise CuaError("BLOCKED_POLICY", "Native recording accepts trusted input events only")
@@ -847,6 +858,153 @@ class DshWorker:
                 skills_root=params.get("skills_root")), "code": "OK"}
         raise CuaError("INVALID_PARAMETERS", f"unsupported skill operation: {op}")
 
+    def _handle_core(self, method: str, params: dict) -> dict:
+        """Delegate extended Teach/skill/route operations to the shared Core."""
+        core = self.context.background_sessions.core if self.context.background else None
+        if core is None:
+            from rivulet.integrations.hybrid.service import SharedCuaService
+            core = SharedCuaService(lease=self.context.lease,
+                                    clock=self.context.clock,
+                                    cancel=self.context.request_cancelled)
+        scope_key = str(params.get("_session_id") or self.context.session_id or "dsh")
+        from rivulet.integrations.hybrid.contracts import HostScope
+        scope = HostScope(host="dsh", conversation_id=scope_key, run_id=self.context.run_id)
+        op = str(params.get("op") or params.get("action") or "")
+
+        if method == "route":
+            return {"route": core.route_info(target=params.get("semantic_target") or params.get("target"),
+                                             action=params.get("action_spec"), scope=scope),
+                    "core_version": core.authorization.core_version, "code": "OK"}
+
+        if method == "teach":
+            teach = core.teach
+            if op in ("teach_start", "start"):
+                return {"recording": teach.start(
+                    scope, goal=str(params.get("goal") or ""),
+                    window=params.get("window") or {},
+                    native_window=params.get("window_hwnd"))}
+            if op in ("teach_pause", "pause"):
+                return teach.pause(True)
+            if op in ("teach_resume", "resume"):
+                return teach.resume()
+            if op in ("teach_stop", "stop"):
+                return {"recording": teach.stop(scope)}
+            if op in ("teach_cancel", "cancel"):
+                return teach.cancel(scope)
+            if op in ("teach_import_video", "import_video"):
+                return {"import": teach.import_video(
+                    scope, video_path=str(params.get("video_path") or ""),
+                    allow_model_transfer=params.get("allow_model_transfer") is True)}
+            if op in ("teach_get_frames", "ordered_image_batch"):
+                return teach.get_frames(
+                    params.get("trajectory") or self._trajectories.get(scope_key, {}),
+                    offset=int(params.get("offset") or 0),
+                    limit=int(params.get("limit") or 3),
+                    allow_model_transfer=params.get("allow_model_transfer") is True)
+            if op in ("teach_annotate", "annotate"):
+                return {"trajectory": teach.annotate(
+                    params.get("trajectory") or {}, params.get("annotations") or [],
+                    scope=scope)}
+            if op in ("teach_extract", "extract_skill"):
+                return {"skill": teach.extract(
+                    params.get("trajectory") or {},
+                    skill_id=str(params.get("skill_id") or ""),
+                    goal=str(params.get("goal") or ""),
+                    parameters=params.get("parameters"),
+                    version=int(params.get("version") or 1))}
+            if op in ("teach_edit", "edit"):
+                return {"skill": teach.edit(params.get("skill") or {})}
+            if op in ("teach_register", "register"):
+                return {"registration": teach.register(
+                    str(params.get("skill_id") or ""),
+                    revision=params.get("revision"),
+                    consent=params.get("confirm") is True)}
+            if op in ("teach_history", "history"):
+                return {"operations": teach.history()}
+            if op in ("teach_open_panel", "open_panel"):
+                return teach.open_panel()
+            raise CuaError("INVALID_PARAMETERS", f"unsupported core teach operation: {op}")
+
+        if method == "skill":
+            registry = core.registry
+            skill_id = str(params.get("skill_id") or "")
+            if op in ("skill_list", "list"):
+                return {"skills": registry.list()}
+            if op in ("skill_get", "load"):
+                return {"skill": registry.get(skill_id, params.get("revision"))}
+            if op in ("skill_update", "edit"):
+                return {"skill": registry.edit(
+                    skill_id, revision=params.get("revision"), patch=params.get("patch"),
+                    rename=params.get("name"), expected_revision=params.get("expected_revision"))}
+            if op in ("skill_disable", "disable"):
+                return {"skill": registry.disable(skill_id, revision=params.get("revision"))}
+            if op in ("skill_delete", "delete"):
+                return registry.delete(skill_id, revision=params.get("revision"))
+            if op in ("skill_export", "export"):
+                return registry.export(skill_id, revision=params.get("revision"),
+                                       include_media=params.get("include_media") is True)
+            if op in ("skill_import", "import"):
+                return {"skill": registry.import_document(params.get("payload") or {},
+                                                          expected_revision=params.get("expected_revision"))}
+            if op in ("skill_resolve_candidates", "candidates"):
+                return {"candidates": registry.resolve_candidates(skill_id)}
+            if op in ("skill_run", "trial_run"):
+                return {"trial": core.executor.run(
+                    skill_id, scope=scope, parameters=params.get("parameters"),
+                    revision=params.get("revision"),
+                    router=core.router, observe=lambda: core.observe(scope),
+                    executor=lambda action, p, step=None: core.action(scope, {
+                        **p, "action": action, "expectation": (step or {}).get("expectation")}),
+                    cancel=self.context.request_cancelled)}
+            if op in ("skill_pause", "skill_resume", "skill_cancel"):
+                return {"status": op}
+            raise CuaError("INVALID_PARAMETERS", f"unsupported core skill operation: {op}")
+        raise CuaError("INVALID_PARAMETERS", f"unsupported core method: {method}")
+
+    def _handle_browser(self, params: dict) -> dict:
+        """Explicit instance/tab/origin-authorized browser operations (T3)."""
+        core = self.context.background_sessions.core if self.context.background else None
+        if core is None:
+            from rivulet.integrations.hybrid.service import SharedCuaService
+            core = SharedCuaService(clock=self.context.clock,
+                                    cancel=self.context.request_cancelled)
+        adapter = core.browser
+        if not adapter.available:
+            return adapter.unsupported()
+        from rivulet.integrations.hybrid.contracts import HostScope
+        scope = HostScope(host="dsh", conversation_id=str(
+            params.get("_session_id") or self.context.session_id or "dsh"))
+        op = str(params.get("op") or params.get("action") or "observe")
+        try:
+            if op == "authorize":
+                return adapter.authorize_instance(
+                    scope, instance_id=str(params.get("instance_id") or ""),
+                    tab_id=str(params.get("tab_id") or ""),
+                    origin=str(params.get("origin") or ""),
+                    url=str(params.get("url") or ""),
+                    cdp_endpoint=str(params.get("cdp_endpoint") or ""),
+                    allowed_origins=tuple(params.get("allowed_origins") or ()))
+            if op == "target":
+                target = adapter.target(scope, str(params.get("selector") or ""))
+                return {"target": target.to_dict(), "route": "dom",
+                        "reason_code": "UNIQUE_STRUCTURED_TARGET"}
+            if op == "observe":
+                return {"observation": adapter.observe(scope), "route": "dom",
+                        "reason_code": "UNIQUE_STRUCTURED_TARGET"}
+            if op == "dispatch":
+                out = adapter.dispatch(scope, str(params.get("action") or "click"),
+                                       params.get("target") or params.get("selector") or "",
+                                       params.get("params") or {})
+                return {"result": out, "route": out.get("route", "dom"),
+                        "status": out.get("status", "VERIFIED")}
+            if op == "verify":
+                out = adapter.verify(scope, params.get("expectation") or {})
+                return {"result": out, "route": "dom"}
+            raise CuaError("INVALID_PARAMETERS", f"unsupported browser operation: {op}")
+        except CoreError as exc:
+            return {"status": "BLOCKED", "code": exc.code, "error": exc.message,
+                    "reason_code": exc.code, "details": exc.details}
+
     def handle_request(self, request: dict) -> dict:
         start = float(self.context.clock())
         method = str(request.get("method") or "")
@@ -907,11 +1065,21 @@ class DshWorker:
                 if self.context.background:
                     raise CuaError("BLOCKED_POLICY", "Desktop-wide capture is unavailable in background mode")
                 return self._response(request, start=start, **self._handle_ring(params))
+            if method == "route":
+                return self._response(request, start=start, **self._handle_core("route", params))
+            if method == "browser":
+                return self._response(request, start=start, **self._handle_browser(params))
             if method == "teach":
+                op = str(params.get("op") or params.get("action") or "")
+                if op.startswith("teach_"):
+                    return self._response(request, start=start, **self._handle_core("teach", params))
                 return self._response(request, start=start, **self._handle_teach(params))
             if method == "skill":
                 if self.context.background and self._recording_session and params.get("op") == "trial_run":
                     raise CuaError("RECORDING_ACTIVE", "Stop recording before running a skill")
+                op = str(params.get("op") or params.get("action") or "")
+                if op.startswith("skill_"):
+                    return self._response(request, start=start, **self._handle_core("skill", params))
                 return self._response(request, start=start, **self._handle_skill(params))
             if method == "action" or method in ALL_ACTIONS:
                 action_params = dict(params)

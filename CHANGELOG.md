@@ -1,5 +1,53 @@
 # 更新记录
 
+## 1.5.3
+
+> 源码交付：仅完成静态源码与文档核对；未运行测试、实机回归、模型 preflight、技能试运行、桌面录制或科学实验。不宣称性能提升、泛化率或正式实验完成。保留既有测试、实验记录与历史数据，等待用户另行指示后验证。
+
+### 共享 CUA Core（T1–T5 / P0 双入口一致性）
+
+- 新增 `rivulet/integrations/hybrid/`：`contracts.py`、`router.py`、`authorization.py`、`observation.py`、`recovery.py`、`browser.py`、`teach.py`、`skills.py`、`service.py`。纯标准库加既有 `cua_schema` / `stream.screen`，不依赖 Qt、DSH、experiments、INTENTS、fixture、LocalPlanner 或 oracle。
+- T1：将冻结实验契约与本地规则 Router 迁入正式模块；`experiments/hybrid_cua/contracts.py`、`router.py` 改为兼容 re-export，`live_runner.py` 改为引用正式模块。新增 `CapabilityRouter` / `select_capability`，显式选择 DOM、UIA、局部视觉、全图并输出稳定 `reason_code`；结构化唯一目标优先、歧义局部图、局部不足全图、能力缺失返回明确 `unsupported`。不使用模型自报置信度作为校准概率。
+- T2：DSH 调用链（`dsh_background.py`、`dsh_worker.py`、`cua_schema.py`、`plugins/rivulet-cua/index.js`、`schema.js`）接入共享 Core。默认 `observe` 为 `semantic` 且不编码 JPEG；`screenshot` / `include_image` / 视觉定位显式转为 `region`/`full`；无 frame 不编码；视觉坐标动作必须持有当前有图 token；`wait_for_change` 显式采集同范围视觉基线，绝不对 `None` 计算差异；模式转换与每次观察生成新 token；保留 TTL、窗口身份、取消、授权与 UNKNOWN 阻断。回执增加 `route`、`reason`、`reason_code`、`mode`、`capability`、`lifecycle` 与脱敏 `metrics`；语义响应不携带图像。版本不匹配返回 `VERSION_MISMATCH`，不静默降级。
+- T3：新增 `BrowserAdapter`（`BrowserTaskRunnerBackend` 兼容原生浏览器能力），提供统一 `target/observe/dispatch/verify`。仅连接用户明确授权的浏览器实例、标签页与 origin；拒绝全局调试端点与跨 origin 授权复用；派发前重新核验 DOM 目标唯一性与身份；导航或标签切换使旧 token 失效；缺少 CDP 时返回显式 `unsupported`，不静默抢占前台。
+- T4：`RecoveryController` 明确区分 `UNDISPATCHED`、`DISPATCHED_UNKNOWN`、`VERIFIED`，限制恢复次数（默认 3）与时间（默认 60s）。仅可信内部验证器（`internal_observation`、`value_matches`、`file_state`、`application_state`、`window_dismissed`、`uia_property`）可解析 UNKNOWN；保存成功必须由真实可访问文件状态或应用状态证实，对话框关闭只按显式 `window_dismissed` 后置条件核验；无法证实保留 UNKNOWN 并提示用户，绝不自动重放；窗口身份变化需重新授权。实验 `resolve_by_oracle` 不暴露为模型工具，正式路径不调用它。
+- T5：保留常驻 helper 与 one-shot 配置，正式 DSH 默认常驻；`background_pool.py` 关闭后不再自动重建（含 `_ensure_process` 关闭守卫），增加 `queue_wait_ns` 计时；记录单次真实观测总耗时、route、mode、图像字节与回执状态，不重复累计模型调用快照，不记录敏感文本或原始截图；路由与能力信息呈现在 DSH 工具回执中。
+
+### 原生 / DSH 工具到 Core 方法映射
+
+| 原生工具 | DSH 工具 | 共享 Core 方法 |
+|---|---|---|
+| `cua_window_select` | `rivulet_cua_window` | `SharedCuaService.select` |
+| `cua_observe` | `rivulet_cua` (`observe`) | `SharedCuaService.observe` |
+| `cua_find` | `rivulet_cua` (`find_element`) | `SharedCuaService.find` |
+| `cua_action` / `cua_batch` | `rivulet_cua` (`action`/`batch`) | `SharedCuaService.action` / `batch` |
+| `cua_verify` / `cua_wait` | `rivulet_cua` (`verify`/`wait_for_change`) | `SharedCuaService.verify` / `wait` |
+| `cua_pause` / `cua_resume` / `cua_cancel` | `rivulet_cua_lease` | `SharedCuaService.pause` / `resume` / `cancel` |
+| `cua_route` | `rivulet_cua_route` | `SharedCuaService.route_info` |
+| `cua_browser` | `rivulet_cua_browser` | `BrowserAdapter.authorize_instance/target/observe/dispatch/verify` |
+| `cua_teach_*` | `rivulet_teach` (`teach_*`) | `TeachService.start/pause/resume/stop/cancel/import_video/get_frames/annotate/extract/edit/register/history/open_panel` |
+| `cua_skill_*` | `rivulet_skill` (`skill_*`) | `SkillRegistry.*` / `SkillExecutor.run` |
+
+共享 Core 调用链：原生 `DesktopController.submit` → `ChatService._execute` → `NativeAdapter.execute` → `SharedCuaService`；DSH `index.js` → `WorkerClient` → `DshWorker.handle_request` → `BackgroundSessions` / `_handle_core` / `_handle_browser` → `SharedCuaService`。模型、Agent Loop、对话与记忆仍由各宿主自管。旧 `StreamRuntime` 桌面路径与浏览器工具在 `controller.py` 中显式标记为 `desktop_cua_compat` 兼容后端；未注入共享适配器时不静默绕过既有授权与验证。
+
+### 完整 Teach 生命周期实现清单
+
+- 采集：`TeachRecorder` + `NativeRecorder` 记录授权窗口鼠标、滚动、快捷键类别、焦点变化、UIA/DOM 语义目标和前后局部关键帧，单调时钟对齐并保存窗口身份、DPI、几何；`TeachService` 增加时长/事件/帧率/大小上限，原子保存清单、取消清理临时数据、异常保留可识别草稿；敏感窗口与密码字段不采集内容，输入优先参数占位符，无全局明文键盘日志。
+- 视频导入：复用 FFmpeg 抽帧；限制文件大小、时长和采样数；`DemonstrationInterpreter` 接口支持原生模型 Provider 与 DSH Host Agent 结构化理解；仅在用户允许时向宿主模型传送必要帧；视频不伪造 UIA ID、按键或原始输入，不确定步骤标 `needs_review`，运行时重新观察并解析目标，不把视频像素坐标当桌面坐标。
+- 表示与编辑：schema_version 1 版本化 JSON（兼容旧 Teach 并通过 `migrate_skill` 迁移），含适用窗口/应用、必要能力、前置条件、步骤依赖、定位候选、视觉锚点、后置条件、超时、恢复策略、来源与版本；声明式 `${param}` / `{{param}}` 绑定，禁止 eval、脚本与拼接命令；不固化 hwnd、token、绝对路径或敏感输入。
+- 注册与共享库：`draft`/`needs_review`/`registered`/`disabled` 状态、纯数据校验、人工确认、重命名/版本修订/复制/禁用/删除/导入导出、原子写入与版本冲突处理、删除清理关联媒体并保留脱敏历史。保留用户主动选择的监督试运行安全门槛，本轮未实际启动试运行，不伪造通过记录。
+- 运行与泛化机制：绑定参数、检查能力与作用域、取得 lease；每步通过共享 Router 重新解析目标并取得新观测；声明式条件分支与有限循环（上限 10），无界循环禁止；只有可信后置条件 VERIFIED 才推进依赖步骤；未派发可有限重新定位，已派发 UNKNOWN 仅恢复验证不重放；暂停/取消/人工接管立即停止后续派发；运行历史记录 revision、步骤状态、route、耗时、失败原因与恢复位置，不记录密码或原始敏感文本。
+- 原生界面复用「能力设置 → 电脑控制」（窗口选择/授权、后台/前台模式、暂停/停止/恢复、能力与路由展示）与既有「示范学习」面板；DSH 可通过 `teach_open_panel` 打开同一原生面板完成本地授权与编辑，无需重新录制已注册技能。
+
+### 未完成能力与已知限制
+
+- 本轮未运行任何测试、实机回归、模型 preflight、技能试运行、实机录制或科学实验；泛化率、视频理解准确率与延迟改善均未测量，不作宣称。
+- 原生 `ChatService` 默认仍使用 `StreamRuntime` 视觉后端；共享 Core 原生适配器已实现并注册等价工具，但需在宿主组装层注入 `NativeAdapter` 后才会成为默认执行路径（未静默切换未经实机验证的后端）。
+- 浏览器 CDP 适配器需要用户显式提供已授权的本地实例/tab/origin 与传输能力；当前未内置自动发现或打开调试端口，未提供跨 origin 授权复用。
+- 视频理解的 `DemonstrationInterpreter` 为注入接口；本轮未接入具体视觉模型，未提供真实视频推断准确率，缺少模型时只允许人工标注并保存 `needs_review` 草稿。
+- 技能条件分支与有限循环支持纯声明式条件与计数上限，不支持任意脚本或动态代码；跨应用技能需逐窗口显式授权。
+- 跨进程窗口 lease 与技能库使用 Windows 文件锁；非 Windows 平台仅用于无头静态/纯逻辑场景，未做跨平台实机验证。
+
 ## 1.5.2
 
 - 完成 1.5.1 修复后实机回归：R05/R08 各 3/3 通过独立文件 SHA-256 校验，记录 `window_dismissed` 回执，明确区分对话框关闭、文件写入与 UNKNOWN 恢复；常驻 helper 单进程复用、取消/超时销毁重建、自有/注入 Provider 归属均通过验证。

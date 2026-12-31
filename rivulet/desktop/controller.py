@@ -42,9 +42,11 @@ class DesktopController:
                  snapshots=None,
                  artifact_store: Optional[ArtifactStore] = None,
                  on_permission: Optional[Callable[[PermissionRequest], str]] = None,
-                 browser_task_service=None):
+                 browser_task_service=None,
+                 cua_adapter=None):
         self.runtime = runtime
         self.browser_task_service = None
+        self.cua_adapter = cua_adapter
         self.bridge = bridge
         self.policy = policy or PermissionPolicy(resolve_workspace_dir())
         self.effects = effects
@@ -69,6 +71,11 @@ class DesktopController:
         self._replaying = False
         if browser_task_service is not None:
             self.set_browser_task_service(browser_task_service)
+
+    def set_cua_adapter(self, adapter) -> None:
+        """Attach the shared CUA Core native adapter; legacy StreamRuntime is
+        then explicitly marked as a compatibility backend."""
+        self.cua_adapter = adapter
 
     def set_browser_task_service(self, service) -> None:
         """挂载受控浏览器任务服务（仅承接明确浏览入口，普通 CUA 任务不受影响）。"""
@@ -312,8 +319,11 @@ class DesktopController:
             self.artifact_store.release(tid)
             raise
         self._record_route(
-            task_id=tid, route="desktop_cua", reason=route_reason,
-            backend="desktop", run_id=self._runtime_run_id(tid))
+            task_id=tid, route="shared_cua_core" if self.cua_adapter is not None else "desktop_cua",
+            reason=("共享 CUA Core 原生适配器" if self.cua_adapter is not None
+                    else "desktop_cua_compat: 旧 StreamRuntime 兼容后端（未接入共享 Core）"),
+            backend="shared_cua_core" if self.cua_adapter is not None else "desktop_cua_compat",
+            run_id=self._runtime_run_id(tid))
         # A07：运行时已在入队前绑定实际 provider 句柄；此处仅在没有运行时快照时兜底。
         if self.snapshots is not None and getattr(self.runtime, "snapshots", None) is None:
             self.snapshots.pin(tid, config={"source": source, "mode": draft.mode,

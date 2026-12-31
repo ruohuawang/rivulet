@@ -71,6 +71,8 @@ class PersistentHelperPool:
 
     def _ensure_process(self):
         """Return True if a new helper was spawned for the current call."""
+        if self._closed:
+            raise BackgroundError("WORKER_ERROR", "Persistent helper pool is closed")
         process = self._process
         if process is not None and process.poll() is None:
             return False
@@ -102,6 +104,7 @@ class PersistentHelperPool:
         start_ns = time.monotonic_ns()
         dispatched = request.get("operation") == "action"
         with self._lock:
+            lock_acquired_ns = time.monotonic_ns()
             if self._closed:
                 raise BackgroundError("WORKER_ERROR", "Persistent helper pool is closed",
                                       dispatched=dispatched)
@@ -180,6 +183,7 @@ class PersistentHelperPool:
                    if isinstance(v, (int, float)) and not isinstance(v, bool)}
         if spawned:
             timings["pool_spawn_ns"] = spawn_ns
+        timings["queue_wait_ns"] = max(0, lock_acquired_ns - start_ns)
         timings["helper_spawn_ipc"] = time.monotonic_ns() - start_ns
         result["timings_ns"] = timings
         return result

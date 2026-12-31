@@ -3,6 +3,18 @@
 
 export const PROTOCOL_VERSION = 1
 export const SCHEMA_VERSION = '1.2.0'
+export const CORE_VERSION = '1.5.3'
+export const CAPABILITIES = ['dom', 'uia', 'region', 'full', 'unsupported']
+export const OBSERVATION_MODES = ['semantic', 'region', 'full']
+export const REASON_CODES = [
+  'OK', 'UNIQUE_STRUCTURED_TARGET', 'STRUCTURED_AMBIGUOUS_LOCAL_VISION',
+  'LOCAL_VISION_INSUFFICIENT_FULL_VISION', 'FULL_VISION_ONLY_STRATEGY',
+  'STRUCTURED_ONLY_STRATEGY', 'UIA_INCOMPLETE', 'CAPABILITY_UNAVAILABLE',
+  'FOREGROUND_AUTHORIZATION_REQUIRED', 'CROSS_APP_REAUTH_REQUIRED',
+  'ORIGIN_NOT_AUTHORIZED', 'BROWSER_CDP_UNAVAILABLE', 'STALE_OBSERVATION',
+  'WINDOW_CHANGED', 'TOKEN_REQUIRED_FOR_VISUAL_ACTION', 'UNSUPPORTED_ROUTE',
+  'RECOVERY_BOUND_EXCEEDED', 'UNKNOWN_REQUIRES_VERIFICATION', 'CANCELLED',
+]
 export const OBSERVATION_TTL_S = 15
 export const MAX_TEXT_LENGTH = 10000
 export const MAX_SCROLL_CLICKS = 20
@@ -18,7 +30,11 @@ export const ERROR_CODES = [
   'LEASE_HELD', 'LEASE_PAUSED', 'BLOCKED_POLICY', 'CANCELLED',
   'TIMEOUT', 'VERIFICATION_FAILED', 'DISPATCH_FAILED', 'WORKER_ERROR',
   'ATTACHMENT_FAILED', 'SKILL_INVALID', 'RECORDING_ACTIVE',
-  'FFMPEG_UNAVAILABLE', 'NO_DESKTOP',
+  'FFMPEG_UNAVAILABLE', 'NO_DESKTOP', 'UNSUPPORTED_ROUTE',
+  'FOREGROUND_AUTHORIZATION_REQUIRED', 'CROSS_APP_REAUTH_REQUIRED',
+  'ORIGIN_NOT_AUTHORIZED', 'BROWSER_CDP_UNAVAILABLE', 'CAPABILITY_UNAVAILABLE',
+  'TOKEN_REQUIRED_FOR_VISUAL_ACTION', 'UNKNOWN_REQUIRES_VERIFICATION',
+  'RECOVERY_BOUND_EXCEEDED', 'VERSION_MISMATCH',
 ]
 
 export class CuaError extends Error {
@@ -83,7 +99,15 @@ export function validateActionParams(action, args = {}, frame = null) {
     }
     return { action, args: { expectation: params.expectation || {} } }
   }
-  if (action === 'observe') return { action, args: { region: params.region } }
+  if (action === 'observe') {
+    let mode = params.mode || 'semantic'
+    if (!OBSERVATION_MODES.includes(mode)) throw new CuaError('INVALID_PARAMETERS', 'mode must be semantic, region or full')
+    const wantsImage = Boolean(params.include_image || params.visual_localization || params.screenshot || mode !== 'semantic')
+    if (mode === 'region' && !params.region) throw new CuaError('INVALID_PARAMETERS', 'region mode requires a region')
+    if (mode === 'semantic' && wantsImage) mode = params.region ? 'region' : 'full'
+    return { action, args: { region: params.region, mode, include_image: wantsImage,
+      screenshot: Boolean(params.screenshot), visual_localization: Boolean(params.visual_localization) } }
+  }
   if (action === 'find_element') return { action, args: { semantic_target: params.semantic_target } }
   if (action === 'screenshot') return { action, args: {} }
   if (action === 'batch') {

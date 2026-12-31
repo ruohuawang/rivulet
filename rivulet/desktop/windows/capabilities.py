@@ -5,7 +5,7 @@ import re
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -287,6 +287,7 @@ class CapabilitiesDialog(QDialog):
         skill_actions.addStretch()
         skill_layout.addLayout(skill_actions)
         tabs.addTab(skill_page, "技能")
+        tabs.addTab(self._build_cua_page(), "电脑控制")
         project = QWidget()
         project_layout = _page_layout(project)
         project_layout.addWidget(_label("项目约定", "CapabilityHeading"))
@@ -323,6 +324,91 @@ class CapabilitiesDialog(QDialog):
         self.refresh()
         from rivulet.desktop.windows.window_chrome import install_chrome
         install_chrome(self, "dialog", theme)
+
+    @property
+    def cua_adapter(self):
+        adapter = getattr(self, "_cua_adapter", None)
+        if adapter is None:
+            from rivulet.desktop.native_adapter import NativeAdapter
+            adapter = NativeAdapter()
+            self._cua_adapter = adapter
+        return adapter
+
+    def _build_cua_page(self):
+        """Window selection, authorization, mode, pause/stop/resume and route info."""
+        page = QWidget()
+        page.setObjectName("CapabilityPage")
+        layout = _page_layout(page)
+        layout.addWidget(_label("电脑控制（共享 CUA Core）", "CapabilityHeading"))
+        layout.addWidget(_label("选择并授权窗口后可查看当前能力、路由与 reason code；暂停、停止和恢复均通过共享服务执行。", "CapabilityHint"))
+        row = QHBoxLayout()
+        self.cua_windows = QListWidget()
+        self.cua_windows.setMaximumHeight(150)
+        row.addWidget(self.cua_windows)
+        refresh = QPushButton("刷新窗口")
+        refresh.clicked.connect(self._refresh_cua_windows)
+        row.addWidget(refresh)
+        layout.addLayout(row)
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(_label("执行模式", "CapabilityLabel"))
+        self.cua_mode = QComboBox()
+        self.cua_mode.addItem("后台", "background")
+        self.cua_mode.addItem("前台（需显式授权）", "foreground")
+        mode_row.addWidget(self.cua_mode)
+        mode_row.addStretch()
+        layout.addLayout(mode_row)
+        actions = QHBoxLayout()
+        select = QPushButton("选择并授权窗口")
+        select.clicked.connect(self._cua_select)
+        pause = QPushButton("暂停")
+        pause.clicked.connect(lambda: self._cua_action("cua_pause"))
+        resume = QPushButton("恢复")
+        resume.clicked.connect(lambda: self._cua_action("cua_resume"))
+        stop = QPushButton("停止")
+        stop.clicked.connect(lambda: self._cua_action("cua_cancel"))
+        for button in (select, pause, resume, stop):
+            actions.addWidget(button)
+        actions.addStretch()
+        layout.addLayout(actions)
+        self.cua_route = QPlainTextEdit()
+        self.cua_route.setReadOnly(True)
+        self.cua_route.setMaximumHeight(120)
+        layout.addWidget(_label("能力与路由", "CapabilityLabel"))
+        layout.addWidget(self.cua_route)
+        self._refresh_cua_windows()
+        self._cua_action("cua_route")
+        return page
+
+    def _refresh_cua_windows(self):
+        self.cua_windows.clear()
+        try:
+            provider = self.cua_adapter.service.provider
+            for window in provider.list_windows() or []:
+                self.cua_windows.addItem(f"{window.get('title') or '窗口'} · PID {window.get('pid')}")
+                self.cua_windows.item(self.cua_windows.count() - 1).setData(
+                    Qt.ItemDataRole.UserRole, window.get("hwnd"))
+        except Exception:
+            self.cua_windows.addItem("当前环境无法列出窗口")
+
+    def _cua_select(self):
+        item = self.cua_windows.currentItem()
+        if item is None:
+            return
+        hwnd = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(hwnd, int):
+            return
+        result = self.cua_adapter.execute("cua_window_select", {"hwnd": hwnd})
+        self._cua_show(result)
+
+    def _cua_action(self, tool):
+        self._cua_show(self.cua_adapter.execute(tool, {}))
+
+    def _cua_show(self, result):
+        import json
+        summary = {k: result.get(k) for k in ("status", "code", "route", "reason_code",
+                                              "mode", "capability", "error")
+                   if result.get(k) is not None}
+        self.cua_route.setPlainText(json.dumps(summary, ensure_ascii=False, indent=2))
 
     def open_raw_history(self):
         from rivulet.raw_history import raw_history_dir

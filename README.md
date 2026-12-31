@@ -4,8 +4,8 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 
 ## 安装 Windows 版
 
-1. 打开 [Rivulet 1.5.2 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.5.2)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.5.2/Rivulet-1.5.2-Windows-x64.zip)。
-2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.5.2`。保留 `Rivulet` 文件夹中的 `_internal`。
+1. 打开 [Rivulet 1.5.3 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.5.3)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/Rivulet-1.5.3-Windows-x64.zip)。
+2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.5.3`。保留 `Rivulet` 文件夹中的 `_internal`。
 3. 双击 `Rivulet\Rivulet.exe` 启动独立版。首次使用时，在设置中填写模型地址、模型 ID 和 API Key。
 4. 如需桌面快捷方式，在解压目录的 PowerShell 中运行：
 
@@ -22,27 +22,27 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 1. 将 `RIVULET_EXE` 设置为实际的 EXE 路径。以下 PowerShell 命令将它保存为当前用户环境变量。请替换示例路径。
 
    ```powershell
-   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.5.2\Rivulet\Rivulet.exe", "User")
-   $env:RIVULET_EXE = "C:\Apps\rivulet-1.5.2\Rivulet\Rivulet.exe"
+   [Environment]::SetEnvironmentVariable("RIVULET_EXE", "C:\Apps\rivulet-1.5.3\Rivulet\Rivulet.exe", "User")
+   $env:RIVULET_EXE = "C:\Apps\rivulet-1.5.3\Rivulet\Rivulet.exe"
    ```
 
 2. 在 DSH 的「添加插件」中粘贴下面的 GitHub 地址，点击安装并启用。
 
    ```text
-   https://github.com/ruohuawang/rivulet/releases/download/v1.5.2/rivulet-cua-1.5.2.tgz
+   https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/rivulet-cua-1.5.3.tgz
    ```
 
    也可以在新开的终端中运行：
 
    ```powershell
-   dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.5.2/rivulet-cua-1.5.2.tgz
+   dsh plugin --profile web add https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/rivulet-cua-1.5.3.tgz
    dsh web
    ```
 
 3. 重启已运行的 DSH，使其读取新的环境变量。在 DSH 对话中输入 `/cua 打开浏览器，进入 Hugging Face`。任务的观察、工具调用和回复都显示在该 DSH 对话中。
 4. 点击桌面悬浮球可以向 DSH 发送文字。面板中选择目标对话。只有一个已打开的主对话时会自动选中；多个对话时请核对所选对话。
 
-插件启用后只启动悬浮球。独立版对话窗口由你手动启动。DSH 需要保持运行。独立版与 DSH 插件均为 1.5.2。插件通过 GitHub 附件分发，目前需要粘贴链接或选择下载的 `.tgz` 文件。
+插件启用后只启动悬浮球。独立版对话窗口由你手动启动。DSH 需要保持运行。独立版与 DSH 插件均为 1.5.3。插件通过 GitHub 附件分发，目前需要粘贴链接或选择下载的 `.tgz` 文件。
 
 ### 可靠执行与连续观察
 
@@ -51,6 +51,18 @@ DSH 插件与本地执行器之间保持一个持久 worker（JSONL stdio、协�
 每个动作携带 action_id 与 `NOT_EXECUTED` / `DISPATCHED` / `VERIFIED` / `UNKNOWN` / `FAILED` 状态。结果验证依据动作后置条件，不把返回截图当作成功；`UNKNOWN` 时先重新观察，不自动重放可能已执行的动作。桌面租约跨会话生效，同一时间默认只有一个前台任务；检测到用户物理输入或紧急停止键时暂停，退出与取消会释放按键和鼠标状态。
 
 可选 5–15 FPS 环形缓冲提供变化检测、按需局部截图与 Windows UI Automation 语义目标（坐标为回退），并提供 `observe`、`wait_for_change`、`verify` 与可恢复的任务状态。Rivulet Teach 支持显式原生录制与 FFmpeg 视频导入，将观察事件与推断事件分离，生成带语义目标和证据的参数化技能；技能需校验并在实时环境中试运行后才可注册，失败会生成新版本而不覆盖已验证版本。
+
+### 1.5.3 共享 CUA Core 与双入口一致性
+
+原生客户端与 DSH 插件现在共用 `rivulet/integrations/hybrid/` 中的 `SharedCuaService`：路由、观测、动作派发、权限、租约、UNKNOWN 恢复、Teach 与技能运行只实现一次，两个宿主仅负责模型循环、界面和平台注入。每次回执携带 `route`、`reason`、`reason_code`、`mode`、`capability`、`lifecycle` 与脱敏 `metrics`（单次真实观测总耗时、图像字节、回执状态，不含敏感文本或原始截图）。
+
+`observe` 默认 `semantic`（不编码 JPEG）；`screenshot`、`include_image` 与视觉定位请求显式获取 `region`/`full`。`wait_for_change` 显式采集同范围视觉基线，绝不对 `None` 计算差异。结构化唯一目标优先，歧义时局部视觉，局部不足时全图，缺少能力返回明确的 `unsupported` 与 reason code。模型自报置信度不作为校准概率，也不决定路由。
+
+`UNKNOWN` 恢复严格区分未派发、已派发未知与已验证：只接受可信内部后置条件验证器（例如真实可访问文件状态、应用状态、窗口关闭），无法证实则保留 `UNKNOWN` 并提示用户，绝不自动重放。浏览器 DOM 仅连接用户明确授权的单一实例、标签页与 origin；不自动开启全局调试端口，不跨 origin 复用授权；导航或切换标签页会使旧 token 失效。
+
+原生「能力设置 → 电脑控制」提供窗口选择/授权、后台/前台模式、暂停/停止/恢复和当前能力路由展示；「示范学习」面板与 DSH 的 `rivulet_teach` 共用同一后端与技能库。详细工具映射、调用链与未完成项见 `CHANGELOG.md` 的 1.5.3 条目。
+
+> 注意：1.5.3 为源码交付，仅完成静态源码与文档核对，未运行测试、模型预检、实机回归或科学实验，不宣称性能提升或泛化率。等待用户另行指示后再开展验证。
 
 ## 独立版使用
 

@@ -141,8 +141,8 @@ def test_hello_and_protocol_negotiation(tmp_path, monkeypatch):
     messages = env["sink"].messages()
     hello = messages[0]
     assert set(hello) == {"type", "protocol", "version", "capabilities"}
-    assert hello["type"] == "hello" and hello["protocol"] == 1 and hello["version"] == "1.5.2"
-    assert messages[1]["code"] == "OK" and messages[1]["version"] == "1.5.2"
+    assert hello["type"] == "hello" and hello["protocol"] == 1 and hello["version"] == "1.5.3"
+    assert messages[1]["code"] == "OK" and messages[1]["version"] == "1.5.3"
     assert messages[2]["code"] == "WORKER_ERROR"
     assert messages[3]["request_id"] == "p-1" and messages[3]["pong"] is True
     assert messages[4]["request_id"] == "bye-1"

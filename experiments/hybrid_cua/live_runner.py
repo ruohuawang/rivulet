@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from experiments.hybrid_cua import metrics, oracle
-from experiments.hybrid_cua.contracts import Action, Observation, Receipt, TimingAccumulator
+from rivulet.integrations.hybrid.contracts import Action, Observation, Receipt, TimingAccumulator
+from rivulet.integrations.hybrid.router import HybridRouter
 from experiments.hybrid_cua.dom_adapter import DomAdapter
 from experiments.hybrid_cua.fixtures import setup
-from experiments.hybrid_cua.router import HybridRouter
 from experiments.hybrid_cua.runner import (
     ModelClient, build_model_client, load_config, save_config, strategy_order,
     summary_markdown,

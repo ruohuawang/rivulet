@@ -13,15 +13,34 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from rivulet.integrations.cua_schema import (
     INPUT_ACTIONS, OBSERVATION_TTL_S, CuaError, validate_action_params,
 )
+from rivulet.integrations.hybrid.authorization import HostAuthorization, controlled_state_dir
+from rivulet.integrations.hybrid.contracts import HostScope, _strip_secrets
+from rivulet.integrations.hybrid.recovery import RecoveryController
+from rivulet.integrations.hybrid.router import CapabilityRouter
+from rivulet.integrations.hybrid.service import SharedCuaService
 from rivulet.stream.screen import visual_diff_ratio
 
 SEMANTIC_ACTIONS = frozenset(("invoke", "set_value", "expand", "toggle", "select"))
 BACKGROUND_INPUTS = INPUT_ACTIONS | SEMANTIC_ACTIONS
+_TRUSTED_RECOVERY_VERIFIERS = frozenset((
+    "internal_observation", "uia_property", "value_matches",
+    "file_state", "application_state", "window_dismissed",
+))
+
+
+class _LazyWindowProvider:
+    """Defer persistent helper creation until the first real observation."""
+
+    def __init__(self, sessions: "BackgroundSessions"):
+        self.sessions = sessions
+
+    def __getattr__(self, name: str):
+        return getattr(self.sessions.provider(), name)
 
 
 def request_desktop_consent(window: dict, purpose: str = "control") -> bool:
@@ -65,6 +84,43 @@ class BackgroundSessions:
         self.sessions: dict[str, WindowSession] = {}
         self.denied: set[tuple[str, int, str]] = set()
         self.owner_prefix = context.owner
+        self.recovery = RecoveryController(state_dir=controlled_state_dir(),
+                                           clock=context.clock)
+        self.recovery.verifiers.register(
+            "internal_observation",
+            lambda obs, exp, _ctx: self.context_check_expectation(obs, exp))
+        self.recovery.verifiers.register(
+            "file_state",
+            lambda _obs, exp, ctx: __import__(
+                "rivulet.integrations.hybrid.recovery", fromlist=["file_state_verifier"]
+            ).file_state_verifier(exp, base_dir=ctx.get("base_dir")))
+        auth = HostAuthorization(
+            HostScope(host="dsh", conversation_id=context.owner),
+            state_dir=controlled_state_dir(), consent=self.consent,
+            lease=context.lease, clock=context.clock)
+        self.core = SharedCuaService(
+            provider=_LazyWindowProvider(self),
+            authorization=auth,
+            router=CapabilityRouter(
+                capabilities={"dom": False, "uia": True, "region": True, "full": True},
+                authorization=auth,
+                cancel=context.request_cancelled),
+            recovery=self.recovery,
+            lease=context.lease,
+            consent=self.consent,
+            state_dir=controlled_state_dir(),
+            clock=context.clock,
+            cancel=context.request_cancelled,
+        )
+
+    def context_check_expectation(self, observation, expectation):
+        if observation is None or not isinstance(expectation, dict) or not expectation:
+            return None
+        try:
+            return self.provider().check_expectation(observation, expectation,
+                                                     cancelled=self.context.request_cancelled)
+        except Exception:
+            return None
 
     def provider(self):
         if self.desktop is None:
@@ -109,13 +165,16 @@ class BackgroundSessions:
         return current
 
     def resolve_by_oracle(self, session_id: str, action_id: str,
-                          source: str = "independent_oracle") -> bool:
-        """Resolve an UNKNOWN pending action using independent postcondition evidence.
+                          source: str = "independent_oracle", *,
+                          trusted_verifier: str = "") -> bool:
+        """Experiment-only helper; NEVER exposed as a model tool or formal path.
 
-        This never replays input; it only records that an external oracle verified
-        the resulting state. Callers must have taken a fresh observation and
-        checked the independent fixture/file/HTTP state before calling.
+        Formal recovery uses ``RecoveryController`` and trusted internal
+        verifiers only. This compatibility method remains for the archived
+        experiment harness and never replays input.
         """
+        if trusted_verifier and trusted_verifier not in _TRUSTED_RECOVERY_VERIFIERS:
+            return False
         journal = self.context.state.load(session_id) or {}
         record = next((entry for entry in journal.get("pending_actions", [])
                        if entry.get("action_id") == action_id
@@ -124,26 +183,49 @@ class BackgroundSessions:
             return False
         record = dict(record)
         record["status"] = "VERIFIED"
-        record["receipt"] = {"status": "VERIFIED", "route": "oracle", "dispatched": True}
-        record["oracle_evidence"] = str(source)
+        record["receipt"] = {"status": "VERIFIED", "route": "observation",
+                             "dispatched": True, "verifier": trusted_verifier}
+        record["verification_evidence"] = {"verifier": trusted_verifier,
+                                           "source": _strip_secrets(str(source))}
         self.context.state.record_action(session_id, record)
         self.context.state.append_verified(session_id, record)
         return True
 
-    def observe(self, session_id: str, *, image: bool = False, elements: bool = True) -> dict:
+    def observe(self, session_id: str, *, image: bool = False, elements: bool = True,
+                mode: str = "semantic", region: Optional[dict] = None) -> dict:
+        """Semantic by default; pixels are captured only when explicitly requested."""
         session = self.session(session_id)
-        observation = self.provider().observe(session.window, max_edge=1600, quality=75, include_uia=True)
-        return self.publish(session_id, observation, image=image, elements=elements)
+        started = time.monotonic_ns()
+        effective_mode = mode
+        if image and effective_mode == "semantic":
+            effective_mode = "region" if region else "full"
+        if effective_mode not in ("semantic", "region", "full"):
+            raise CuaError("INVALID_PARAMETERS", "mode must be semantic, region or full")
+        observation = self.provider().observe(
+            session.window, max_edge=1600, quality=75, include_uia=True,
+            mode=effective_mode, region=region, cancelled=self.context.request_cancelled)
+        elapsed_ms = round((time.monotonic_ns() - started) / 1e6, 3)
+        return self.publish(session_id, observation, image=image, elements=elements,
+                            mode=effective_mode,
+                            elapsed_ms=elapsed_ms,
+                            receipt_status="VERIFIED")
 
-    def publish(self, session_id: str, observation, *, image: bool = False, elements: bool = True) -> dict:
-        """Issue a new handle for a native observation already captured by dispatch."""
+    def publish(self, session_id: str, observation, *, image: bool = False,
+                elements: bool = True, mode: str = "",
+                route: str = "", reason_code: str = "OK",
+                elapsed_ms: float = 0.0, receipt_status: str = "VERIFIED") -> dict:
+        """Issue a new scoped token for an already captured native observation."""
         session = self.session(session_id)
         frame = observation.frame
         now = float(self.context.clock())
+        effective_mode = mode or str(getattr(observation, "mode", "semantic") or "semantic")
+        if image and effective_mode == "semantic":
+            effective_mode = "region" if getattr(observation, "crop", None) else "full"
+        # Every mode transition or new observation mints a fresh token.
         token = "obs1." + uuid.uuid4().hex
         session.observation, session.token, session.captured_at = observation, token, now
+        crop = getattr(observation, "crop", None)
         if frame is None:
-            # Semantic observations carry no pixel frame; publish geometry only.
             bounds = observation.window.get("bounds") or {}
             metadata = {"width": 0, "height": 0,
                         "phys_width": bounds.get("right", 0) - bounds.get("left", 0),
@@ -154,13 +236,27 @@ class BackgroundSessions:
         payload = {
             "token": token, "frame": metadata, "window": dict(observation.window),
             "display": {"dpi": observation.window.get("dpi")},
-            "region": {}, "ts": now,
+            "region": ({k: crop[k] for k in ("left", "top", "width", "height")}
+                       if crop else {}),
+            "mode": effective_mode, "ts": now,
+            "route": route or effective_mode,
+            "reason_code": reason_code,
+            "capability": effective_mode,
         }
         if elements:
             payload["ui_elements"] = [dict(e) for e in observation.elements
                                       if not e.get("sensitive") and not e.get("is_password")][:80]
-        if image:
+        # Never encode JPEG when there is no frame, and never attach an image to
+        # a pure semantic response.
+        if frame is not None and image and effective_mode != "semantic":
             payload["image"] = base64.b64encode(frame.jpeg).decode("ascii")
+        image_bytes = len(frame.jpeg) if frame is not None and "image" in payload else 0
+        payload["metrics"] = {
+            "total_ms": round(float(elapsed_ms), 3),
+            "route": payload["route"], "reason_code": reason_code,
+            "mode": effective_mode, "capability": payload["capability"],
+            "image_bytes": image_bytes, "receipt_status": receipt_status,
+        }
         return payload
 
     def execute(self, session_id: str, params: dict) -> dict:
@@ -185,22 +281,41 @@ class BackgroundSessions:
                     if not session.observation or token != session.token:
                         return failure("STALE_OBSERVATION", "A current baseline observation is required")
                     baseline = session.observation.frame
+                    if baseline is None:
+                        # Explicitly capture a same-scope visual baseline; never diff None.
+                        baseline_payload = self.observe(
+                            session_id, image=False, elements=False, mode="full")
+                        baseline = session.observation.frame
+                        if baseline is None:
+                            return failure("STALE_OBSERVATION",
+                                           "A visual baseline frame could not be captured")
+                        token = baseline_payload["token"]
                     deadline = time.monotonic() + validated["timeout_s"]
                     diff = 0.0
+                    payload = None
                     while time.monotonic() < deadline:
                         if self.context.request_cancelled():
                             return failure("CANCELLED", "Cancelled")
-                        payload = self.observe(session_id, image=params.get("include_image") is True, elements=False)
-                        diff = visual_diff_ratio(baseline, session.observation.frame)
+                        payload = self.observe(session_id, image=params.get("include_image") is True,
+                                               elements=False, mode="full")
+                        current = session.observation.frame
+                        diff = visual_diff_ratio(baseline, current) if current is not None else 0.0
                         if diff >= validated["threshold"] and diff > 0:
-                            return {**result, "status": "VERIFIED", "observation": payload,
+                            return {**result, "status": "VERIFIED", "route": "full",
+                                    "mode": "full", "capability": "full",
+                                    "reason_code": "OK", "observation": payload,
                                     "details": {"changed": True, "diff": diff}}
                         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
                     return {**result, "status": "UNKNOWN", "code": "TIMEOUT",
-                            "observation": payload if "payload" in locals() else None,
-                            "details": {"changed": False, "diff": diff}}
-                payload = self.observe(session_id, image=action == "screenshot" or params.get("include_image") is True,
-                                       elements=action == "observe")
+                            "route": "full", "mode": "full", "capability": "full",
+                            "reason_code": "OK", "observation": payload,
+                            "details": {"changed": False, "diff": diff, "baseline_token": token}}
+                wants_image = action == "screenshot" or params.get("include_image") is True
+                requested_mode = params.get("mode") or (
+                    "semantic" if action in ("observe", "find_element") else "full")
+                payload = self.observe(session_id, image=wants_image,
+                                       elements=action == "observe",
+                                       mode=requested_mode, region=params.get("region"))
                 if action == "find_element":
                     target = params.get("semantic_target") or {}
                     payload["ui_elements"] = self.match_elements(session_id, target)
@@ -222,7 +337,12 @@ class BackgroundSessions:
                                                  "dispatched": True}
                             self.context.state.record_action(session_id, record)
                             self.context.state.append_verified(session_id, record)
-                result.update(status=status, observation=payload)
+                result.update(status=status, observation=payload,
+                              route=payload.get("route") or payload.get("mode"),
+                              reason=payload.get("reason_code", "OK"),
+                              reason_code=payload.get("reason_code", "OK"),
+                              mode=payload.get("mode", "semantic"),
+                              capability=payload.get("capability", "unsupported"))
                 return result
             if action not in BACKGROUND_INPUTS:
                 return failure("UNSUPPORTED_ACTION", "This action is unavailable in background mode")
@@ -234,6 +354,11 @@ class BackgroundSessions:
             frame = (session.observation.frame.meta()
                      if session.observation.frame is not None else
                      {"width": 0, "height": 0, "phys_width": 0, "phys_height": 0})
+            visual_coord_action = action in ("click", "right_click", "double_click", "move", "drag", "scroll") \
+                and not params.get("element_id")
+            if visual_coord_action and int(frame.get("width") or 0) <= 0:
+                return failure("TOKEN_REQUIRED_FOR_VISUAL_ACTION",
+                               "Visual coordinate actions require a current region/full image token")
             if action in SEMANTIC_ACTIONS or (
                 action in ("click", "right_click", "double_click", "move") and params.get("element_id")
             ):
@@ -310,6 +435,10 @@ class BackgroundSessions:
                       "status": "DISPATCHED", "ts": float(self.context.clock()),
                       "window_identity": identity}
             state.record_action(session_id, record)
+            pending = self.recovery.begin(
+                action_id, HostScope(host="dsh", conversation_id=session_id),
+                window_identity=identity, fingerprint=fingerprint,
+                route="uia" if params.get("element_id") or action in SEMANTIC_ACTIONS else "window_message")
             # Consume the handle before entering native code, including on errors.
             session.token = ""
             try:
@@ -323,7 +452,20 @@ class BackgroundSessions:
             status = receipt.get("status", "UNKNOWN")
             if status not in ("NOT_EXECUTED", "VERIFIED", "UNKNOWN", "FAILED"):
                 status = "UNKNOWN"
-            result.update(status=status, details={"receipt": receipt})
+            if status == "NOT_EXECUTED":
+                self.recovery.mark_verified(
+                    HostScope(host="dsh", conversation_id=session_id), action_id,
+                    verification={"undispatched": True})
+            else:
+                self.recovery.mark_dispatched(
+                    HostScope(host="dsh", conversation_id=session_id), action_id,
+                    route=pending.route)
+            route = str(receipt.get("route") or pending.route or "uia")
+            mode = str(getattr(session.observation, "mode", "semantic") or "semantic")
+            result.update(status=status, details={"receipt": receipt},
+                          route=route, capability=route, mode=mode,
+                          reason="OK" if status == "VERIFIED" else "UNKNOWN_REQUIRES_VERIFICATION",
+                          reason_code="OK" if status == "VERIFIED" else "UNKNOWN_REQUIRES_VERIFICATION")
             result["error"] = str(receipt.get("error") or "")
             if status == "NOT_EXECUTED":
                 result["code"] = receipt.get("code") if receipt.get("code") in (
@@ -345,12 +487,35 @@ class BackgroundSessions:
                 result["details"]["journal_error"] = str(exc)
                 return result
             try:
-                payload = (self.publish(session_id, after, image=params.get("include_image") is True, elements=False)
+                payload = (self.publish(session_id, after, image=params.get("include_image") is True,
+                                        elements=False, mode=mode, route=route,
+                                        receipt_status=status)
                            if after is not None else
-                           self.observe(session_id, image=params.get("include_image") is True, elements=False))
+                           self.observe(session_id, image=params.get("include_image") is True,
+                                        elements=False, mode=mode))
                 result["observation"] = payload
             except Exception as exc:
                 result["details"]["observation_error"] = str(exc)
+            if status == "UNKNOWN" and expectation:
+                verifier = params.get("verifier") or "internal_observation"
+                if verifier not in _TRUSTED_RECOVERY_VERIFIERS:
+                    verifier = "internal_observation"
+                recovery = self.recovery.recover(
+                    HostScope(host="dsh", conversation_id=session_id), action_id,
+                    fresh_observation=result.get("observation"), expectation=expectation,
+                    verifier=verifier, window_identity=identity)
+                if recovery.get("status") == "VERIFIED":
+                    status = "VERIFIED"
+                    result.update(status="VERIFIED", reason="OK",
+                                  reason_code="OK", code="OK")
+                    record["status"] = "VERIFIED"
+                    state.record_action(session_id, record)
+                    state.append_verified(session_id, record)
+                    self.recovery.mark_verified(
+                        HostScope(host="dsh", conversation_id=session_id), action_id)
+                elif recovery.get("code") == "RECOVERY_BOUND_EXCEEDED":
+                    result["code"] = "RECOVERY_BOUND_EXCEEDED"
+                    result["details"]["recovery_hint"] = recovery.get("reason")
             return result
         except CuaError as exc:
             return failure(exc.code, exc.message, exc.status)
@@ -450,6 +615,8 @@ class BackgroundSessions:
         for session_id in self.sessions:
             self.context.lease.release(self.owner_prefix + ":" + session_id)
         self.sessions.clear()
+        self.recovery.close()
+        self.core.close()
         if self._owns_desktop and self.desktop is not None:
             self.desktop.close()
             self.desktop = None

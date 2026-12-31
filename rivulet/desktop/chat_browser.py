@@ -65,10 +65,11 @@ def save_settings(settings, path=None):
 class ChatBrowserTools:
     """A browser session belongs to one chat request and closes with that request."""
 
-    def __init__(self, settings, request_id, cancel):
+    def __init__(self, settings, request_id, cancel, *, cua_adapter=None):
         self.settings = normalize_settings(**settings)
         self.request_id = request_id
         self.cancel = cancel
+        self.cua_adapter = cua_adapter
         self.runner = None
 
     def _start(self):
@@ -99,6 +100,16 @@ class ChatBrowserTools:
         from rivulet.kernel.task_grants import normalize_origin
         if self.cancel.is_set():
             return json.dumps({"error": "请求已停止"}, ensure_ascii=False)
+        if self.cua_adapter is not None and name in {"browser_navigate", "browser_read",
+                                                     "browser_click", "browser_fill", "browser_scroll"}:
+            # Delegate to shared Core browser adapter, reusing the user-approved
+            # origins configured for this request; never auto-open a debug port.
+            op = {"browser_navigate": "navigate", "browser_read": "observe",
+                  "browser_click": "click", "browser_fill": "fill",
+                  "browser_scroll": "scroll"}[name]
+            result = self.cua_adapter._browser({"action": op, **(args or {})})
+            result["backend"] = "shared_cua_core"
+            return json.dumps(result, ensure_ascii=False, default=str)
         if name == "browser_navigate":
             try:
                 origin = normalize_origin(str((args or {}).get("url", "")))

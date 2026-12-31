@@ -26,7 +26,22 @@ from typing import Any, Optional
 
 PROTOCOL_VERSION = 1
 SCHEMA_VERSION = "1.2.0"
+CORE_VERSION = "1.5.3"
 TOKEN_PREFIX = "obs1."
+
+# Shared hybrid capability / routing vocabulary (mirrors
+# rivulet.integrations.hybrid.contracts).
+CAPABILITIES = frozenset(("dom", "uia", "region", "full", "unsupported"))
+REASON_CODES = frozenset((
+    "OK", "UNIQUE_STRUCTURED_TARGET", "STRUCTURED_AMBIGUOUS_LOCAL_VISION",
+    "LOCAL_VISION_INSUFFICIENT_FULL_VISION", "FULL_VISION_ONLY_STRATEGY",
+    "STRUCTURED_ONLY_STRATEGY", "UIA_INCOMPLETE", "CAPABILITY_UNAVAILABLE",
+    "FOREGROUND_AUTHORIZATION_REQUIRED", "CROSS_APP_REAUTH_REQUIRED",
+    "ORIGIN_NOT_AUTHORIZED", "BROWSER_CDP_UNAVAILABLE", "STALE_OBSERVATION",
+    "WINDOW_CHANGED", "TOKEN_REQUIRED_FOR_VISUAL_ACTION", "UNSUPPORTED_ROUTE",
+    "RECOVERY_BOUND_EXCEEDED", "UNKNOWN_REQUIRES_VERIFICATION", "CANCELLED",
+))
+OBSERVATION_MODES = frozenset(("semantic", "region", "full"))
 
 LEGACY_ACTIONS = frozenset((
     "screenshot", "click", "right_click", "double_click", "move",
@@ -44,7 +59,12 @@ ERROR_CODES = frozenset((
     "LEASE_HELD", "LEASE_PAUSED", "BLOCKED_POLICY", "CANCELLED",
     "TIMEOUT", "VERIFICATION_FAILED", "DISPATCH_FAILED", "WORKER_ERROR",
     "ATTACHMENT_FAILED", "SKILL_INVALID", "RECORDING_ACTIVE",
-    "FFMPEG_UNAVAILABLE", "NO_DESKTOP",
+    "FFMPEG_UNAVAILABLE", "NO_DESKTOP", "UNSUPPORTED_ROUTE",
+    "FOREGROUND_AUTHORIZATION_REQUIRED", "CROSS_APP_REAUTH_REQUIRED",
+    "ORIGIN_NOT_AUTHORIZED", "BROWSER_CDP_UNAVAILABLE",
+    "CAPABILITY_UNAVAILABLE", "TOKEN_REQUIRED_FOR_VISUAL_ACTION",
+    "UNKNOWN_REQUIRES_VERIFICATION", "RECOVERY_BOUND_EXCEEDED",
+    "VERSION_MISMATCH",
 ))
 
 OBSERVATION_TTL_S = 15.0
@@ -203,10 +223,25 @@ def validate_action_params(action: str, params: dict,
             if expectation is not None and not isinstance(expectation, dict):
                 raise CuaError("INVALID_PARAMETERS", "expectation 必须是对象")
             return {"action": action, "args": {"expectation": expectation or {}}}
-        return {"action": action, "args": {"region": params.get("region")}}
+        mode = params.get("mode", "semantic" if action == "observe" else "full"
+                          if action == "screenshot" else "region" if params.get("region") else "full")
+        if mode not in OBSERVATION_MODES:
+            raise CuaError("INVALID_PARAMETERS", "mode must be semantic, region or full")
+        region = params.get("region")
+        wants_image = bool(params.get("include_image") or params.get("visual_localization")
+                           or action == "screenshot" or mode in ("region", "full"))
+        if mode == "region" and not region:
+            raise CuaError("INVALID_PARAMETERS", "region mode requires a region")
+        if mode == "semantic" and wants_image:
+            mode = "region" if region else "full"
+        return {"action": action, "args": {
+            "region": region, "mode": mode, "include_image": wants_image,
+            "screenshot": bool(params.get("screenshot") or action == "screenshot"),
+            "visual_localization": bool(params.get("visual_localization")),
+        }}
 
     if action == "screenshot":
-        return {"action": action, "args": {}}
+        return {"action": action, "args": {"mode": "full", "include_image": True}}
 
     frame = frame or {}
     width, height = int(frame.get("width") or 0), int(frame.get("height") or 0)

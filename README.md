@@ -4,7 +4,7 @@ Rivulet 为 Windows 提供桌面助手和视觉操作工具。独立运行时可
 
 ## 安装 Windows 版
 
-1. 打开 [Rivulet 1.5.4 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.5.4)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.5.3/Rivulet-1.5.4-Windows-x64.zip)。
+1. 打开 [Rivulet 1.5.4 发布页](https://github.com/ruohuawang/rivulet/releases/tag/v1.5.4)，下载 [Windows x64 压缩包](https://github.com/ruohuawang/rivulet/releases/download/v1.5.4/Rivulet-1.5.4-Windows-x64.zip)。
 2. 完整解压到固定目录，例如 `C:\Apps\rivulet-1.5.4`。保留 `Rivulet` 文件夹中的 `_internal`。
 3. 双击 `Rivulet\Rivulet.exe` 启动独立版。首次使用时，在设置中填写模型地址、模型 ID 和 API Key。
 4. 如需桌面快捷方式，在解压目录的 PowerShell 中运行：

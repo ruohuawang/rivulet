@@ -919,7 +919,7 @@ class ChatService:
                     scoped = None
                     if adapter is not None:
                         from rivulet.desktop.native_adapter import register_native_cua_tools
-                        scoped = adapter.with_scope(conversation_id=run.cid, run_id=rid,
+                        scoped = adapter.with_scope(conversation_id=run.conversation_id, run_id=rid,
                                                     cancel=run.cancel.is_set)
                         core_tools = set(register_native_cua_tools(registry, scoped))
                         service = getattr(scoped, "service", None)

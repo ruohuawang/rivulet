@@ -86,10 +86,6 @@ class WorkerContext:
         self.cancel_callback = None
         self.recording_owner = None
         self.background_sessions = None
-        if self.background:
-            from rivulet.integrations.dsh_background import BackgroundSessions, request_desktop_consent
-            self.background_sessions = BackgroundSessions(
-                self, desktop=background_desktop, consent=consent or request_desktop_consent)
         self.heartbeat_s = float(heartbeat_s)
         self.capture = capture or (lambda: capture_frame(max_edge=1600, quality=75))
         self._executor = executor
@@ -102,6 +98,10 @@ class WorkerContext:
                                             clock=self.clock)
         self.perception = perception or ObservationRing(
             capture=self.capture, clock=self.clock, sleep=self.sleep)
+        if self.background:
+            from rivulet.integrations.dsh_background import BackgroundSessions, request_desktop_consent
+            self.background_sessions = BackgroundSessions(
+                self, desktop=background_desktop, consent=consent or request_desktop_consent)
         self.emit = emit or (lambda msg: None)
         self._stop_event = threading.Event()
         self._heartbeat_thread: Optional[threading.Thread] = None

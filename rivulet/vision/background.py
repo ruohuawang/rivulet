@@ -102,8 +102,34 @@ class BackgroundDesktop:
         self.persistent_helper = bool(persistent_helper)
         self.pool = PersistentHelperPool(helper_timeout=helper_timeout) if self.persistent_helper else None
         self._last_timings_ns = {}
+        self._visual_watches = {}
+        self._watch_lock = threading.RLock()
+
+    def change_events(self, window):
+        """Return the accessibility event hint source for an authorized window."""
+        from rivulet.vision.hybrid_visual import accessibility_events
+        key = (window["hwnd"], window["pid"], window.get("process_started"))
+        with self._watch_lock:
+            if key not in self._visual_watches:
+                self._visual_watches[key] = accessibility_events(window)
+            return self._visual_watches[key]
+
+    def stop_change_events(self, window):
+        if not window:
+            return
+        key = (window.get("hwnd"), window.get("pid"), window.get("process_started"))
+        with self._watch_lock:
+            watch = self._visual_watches.pop(key, None)
+        if watch:
+            watch.close()
 
     def close(self):
+        with self._watch_lock:
+            watches = list(self._visual_watches.values())
+            self._visual_watches.clear()
+        for watch in watches:
+            if watch is not None:
+                watch.close()
         if self.pool is not None:
             self.pool.close()
 
@@ -217,6 +243,8 @@ class BackgroundDesktop:
         if mode == "region":
             validate_region(region)
         before = self.api.require(ref)
+        if mode != "semantic" and hasattr(self, "_visual_watches"):
+            self.change_events(before)
         self._last_timings_ns = {}
         helper_start = time.monotonic_ns()
         result = self._helper({"operation": "observe", "window": before, "max_edge": int(max_edge),
@@ -503,10 +531,20 @@ class BackgroundDesktop:
             if expectation or return_observation:
                 max_edge = max(256, observation.frame.width, observation.frame.height) if observation.frame else 1600
                 try:
-                    after = self.observe(ref, max_edge=max_edge, mode=observation.mode,
-                                         region=_region_box(observation.crop),
-                                         allow_unmasked=getattr(observation, "_allow_unmasked", False),
-                                         cancelled=cancelled)
+                    def capture_after():
+                        return self.observe(ref, max_edge=max_edge, mode=observation.mode,
+                                            region=_region_box(observation.crop),
+                                            allow_unmasked=getattr(observation, "_allow_unmasked", False),
+                                            cancelled=cancelled)
+                    if (args.get("foreground") is True and observation.mode != "semantic"
+                            and hasattr(self, "_visual_watches")):
+                        from rivulet.vision.hybrid_visual import VisualScheduler
+                        after, settle_info = VisualScheduler().settle(
+                            capture_after, self._image_change,
+                            events=self.change_events(fresh.window), cancelled=cancelled)
+                        evidence["hybrid_visual"] = settle_info
+                    else:
+                        after = capture_after()
                 except BackgroundError as exc:
                     # A closing dialog cannot be captured. Only an explicit native
                     # closure postcondition can be established without a new frame.
@@ -537,6 +575,7 @@ class BackgroundDesktop:
                 focus_changed = len(new_focus) == 1 and new_focus != old_focus
                 evidence["visual_change"] = round(change, 4)
                 evidence["focus_changed"] = focus_changed
+                evidence["verification_scope"] = "visual_progress"
                 verified = change > 0.01 or focus_changed
             receipt = {"status": "VERIFIED" if verified else "UNKNOWN", "route": route,
                        "dispatched": sent, "evidence": evidence, "timings_ns": timings}

@@ -124,6 +124,31 @@ class ControlledSessionTransport:
 
     def __init__(self, session: Any):
         self.session = session
+        self._change_signal = None
+
+    def change_hint(self, origin):
+        """Poll a DOM mutation counter only after the caller verifies origin."""
+        from rivulet.vision.hybrid_visual import DomChangeSignal
+        page = self._page()
+        if page is None:
+            return None
+        if (self._change_signal is None or self._change_signal.page is not page
+                or self._change_signal.origin != origin):
+            self.close_change_signal()
+            self._change_signal = DomChangeSignal(page, origin)
+        try:
+            revision = self._change_signal.poll()
+            return {"revision": revision, "changed": self._change_signal.changed}
+        except Exception:
+            return None
+
+    def close_change_signal(self):
+        signal, self._change_signal = self._change_signal, None
+        if signal is not None:
+            try:
+                signal.close()
+            except Exception:
+                pass
 
     def _page(self) -> Any:
         return getattr(self.session, "_page", None)
@@ -452,6 +477,9 @@ class BrowserSessionManager:
         record = self._by_scope.pop(key, None)
         if record is None:
             return {"released": False}
+        close_signal = getattr(record.get("transport"), "close_change_signal", None)
+        if callable(close_signal):
+            close_signal()
         if record.get("owned") and close_owned:
             raw = record.get("raw")
             closer = getattr(raw, "close", None)
@@ -469,6 +497,9 @@ class BrowserSessionManager:
     def close(self) -> None:
         for key in list(self._by_scope):
             record = self._by_scope.pop(key, None)
+            close_signal = getattr(record.get("transport"), "close_change_signal", None) if record else None
+            if callable(close_signal):
+                close_signal()
             if record and record.get("owned"):
                 raw = record.get("raw")
                 closer = getattr(raw, "close", None)

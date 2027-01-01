@@ -380,7 +380,10 @@ class SharedCuaService:
             window = self.provider.select_window(hwnd)
             grant = self.authorization_for(scope).authorize_window(window, "control")
             key = self._scope_key(scope)
+            previous_window = self._windows.get(key)
             self._windows[key] = window
+            if previous_window and self._identity(previous_window) != self._identity(window):
+                self._stop_unused_visual_watch(previous_window)
             self._observations.pop(key, None)
             self._native_obs.pop(key, None)
             if activate and not self.provider.api.activate(window):
@@ -844,11 +847,19 @@ class SharedCuaService:
         ``release_scope`` / ``bind_cancel``)."""
         self._global_cancelled = False
 
+    def _stop_unused_visual_watch(self, window):
+        if not window or any(self._identity(w) == self._identity(window) for w in self._windows.values()):
+            return
+        stop = getattr(self.provider, "stop_change_events", None)
+        if stop:
+            stop(window)
+
     def release_scope(self, scope: HostScope, *, release_authorization: bool = True) -> dict:
         """Release only the resources owned by this exact task scope."""
         key = self._scope_key(scope)
         self._cancelled_scopes.add(key)
-        self._windows.pop(key, None)
+        window = self._windows.pop(key, None)
+        self._stop_unused_visual_watch(window)
         self._observations.pop(key, None)
         self._native_obs.pop(key, None)
         self._scoped_cancel.pop(key, None)

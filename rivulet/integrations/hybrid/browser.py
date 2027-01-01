@@ -432,6 +432,14 @@ class BrowserAdapter:
         candidates = self._candidates(scope, state)
         binding = identity["binding"]
         token = self._mint_token(scope, binding, state)
+        backend = self._require_backend(scope)
+        change_hint = getattr(backend, "change_hint", None)
+        mutation_count = None
+        if callable(change_hint):
+            try:
+                mutation_count = change_hint(binding["origin"])
+            except Exception:
+                pass
         result = {
             "mode": "semantic", "route": "dom", "reason_code": "UNIQUE_STRUCTURED_TARGET",
             "capability": "dom", "origin": binding["origin"],
@@ -442,6 +450,7 @@ class BrowserAdapter:
             "dom_candidates": [dict(c) for c in candidates[:80]],
             "window": state.get("window") or {"title": state.get("title") or ""},
             "region": {}, "ts": self.clock(), "token": token,
+            "dom_change_hint": mutation_count,
         }
         # Pure semantic responses never embed image bytes.
         if request.requires_image:

@@ -199,23 +199,27 @@ class ObservationService:
         if base_frame is None:
             raise CoreError("STALE_OBSERVATION",
                             "A visual baseline frame is required for wait_for_change")
-        deadline = time.monotonic() + float(timeout_s)
-        diff = 0.0
-        payload = baseline_payload
-        while time.monotonic() < deadline:
-            if cancelled and cancelled():
-                raise CoreError("CANCELLED", "Cancelled")
-            observed = self.provider.observe(window, max_edge=1600, quality=75,
-                                             include_uia=True, mode=visual_request.mode,
-                                             region=visual_request.region, cancelled=cancelled)
-            diff = visual_diff_ratio(base_frame, getattr(observed, "frame", None))
-            if diff >= threshold and diff > 0:
-                payload = self.publish(observed, request=visual_request, scope=scope,
-                                       route=visual_request.mode, reason_code="OK",
-                                       receipt_status="VERIFIED", native_sink=native_sink)
-                return {"status": "VERIFIED", "changed": True, "diff": diff,
-                        "observation": payload, "baseline_token": baseline_token}
-            self.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+        from rivulet.vision.hybrid_visual import VisualScheduler, VisualTiming
+        watch = getattr(self.provider, "change_events", None)
+        events = watch(window) if callable(watch) else None
+        def capture():
+            return self.provider.observe(window, max_edge=1600, quality=75, include_uia=True,
+                                         mode=visual_request.mode, region=visual_request.region,
+                                         cancelled=cancelled)
+        try:
+            observed, diff = VisualScheduler(VisualTiming(poll_s=0.75), sleep=self.sleep).wait_for_change(
+                capture, lambda a, b: visual_diff_ratio(a.frame, b.frame), baseline,
+                events=events, timeout_s=float(timeout_s), threshold=threshold, cancelled=cancelled)
+        except Exception as exc:
+            if getattr(exc, "code", "") == "CANCELLED":
+                raise CoreError("CANCELLED", "Cancelled") from exc
+            raise
+        if observed is not None and diff >= threshold and diff > 0:
+            payload = self.publish(observed, request=visual_request, scope=scope,
+                                   route=visual_request.mode, reason_code="OK",
+                                   receipt_status="VERIFIED", native_sink=native_sink)
+            return {"status": "VERIFIED", "changed": True, "diff": diff,
+                    "observation": payload, "baseline_token": baseline_token}
         return {"status": "UNKNOWN", "code": "TIMEOUT", "changed": False,
-                "diff": diff, "observation": payload,
+                "diff": diff, "observation": baseline_payload,
                 "baseline_token": baseline_token}

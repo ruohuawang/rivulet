@@ -79,7 +79,7 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_find": {"description": "按语义目标查找当前窗口元素，返回是否唯一。",
                  "parameters": {"type": "object", "properties": {"semantic_target": {"type": "object"}},
                                 "required": ["semantic_target"], "additionalProperties": False}},
-    "cua_action": {"description": "执行已观察的桌面动作。foreground=true 使用已激活窗口的真实点击；传 element_id。聚焦后可用 type/key，传同一 element_id，value 为文本或按键。点击可提供具体 expectation。",
+    "cua_action": {"description": "通过已激活窗口执行真实点击。传 element_id。聚焦后可用 type/key，传同一 element_id，value 为文本或按键。点击可提供具体 expectation。",
                    "parameters": {"type": "object", "properties": {
                        "action": {"type": "string"}, "observation_token": {"type": "string"},
                        "element_id": {"type": "string"}, "semantic_target": {"type": "object"},
@@ -219,9 +219,16 @@ class NativeAdapter:
             if tool_name == "cua_find":
                 return self._receipt(core.find(self.scope, params.get("semantic_target") or {}))
             if tool_name == "cua_action":
+                action = str(params.get("action") or "")
+                if action in {"invoke", "set_value", "fill", "select", "toggle", "expand"}:
+                    return {"status": "NOT_EXECUTED", "code": "USE_VISIBLE_CUA_INPUT",
+                            "error": "请观察界面并通过 click、type 或 key 操作。", "host": "native"}
+                if action in {"click", "type", "key"}:
+                    params["foreground"] = True
                 return self._receipt(core.action(self.scope, params))
             if tool_name == "cua_batch":
-                return self._receipt(core.batch(self.scope, params.get("steps") or []))
+                return {"status": "NOT_EXECUTED", "code": "USE_VISIBLE_CUA_INPUT",
+                        "error": "请逐步观察并点击，每次界面变化后重新观察。", "host": "native"}
             if tool_name == "cua_verify":
                 return self._receipt(core.verify(
                     self.scope, params.get("expectation") or {},
@@ -417,6 +424,8 @@ def register_native_cua_tools(registry: Any, adapter: NativeAdapter, on_activity
         return compact_cua_result(result)
 
     for name, spec in NATIVE_TOOL_DEFS.items():
+        if name == "cua_batch":
+            continue
         registry.register(name, spec["description"], spec["parameters"],
                           lambda args, n=name: dispatch(n, args))
-    return list(NATIVE_TOOL_DEFS)
+    return [name for name in NATIVE_TOOL_DEFS if name != "cua_batch"]

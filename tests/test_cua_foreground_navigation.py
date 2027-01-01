@@ -60,3 +60,18 @@ def test_foreground_click_rejects_nonforeground_window(monkeypatch):
     result = desktop.dispatch({"hwnd": 1}, "click", {"element_id": "target", "foreground": True},
                               observation=fresh)
     assert result["status"] == "NOT_EXECUTED" and not result["dispatched"]
+
+
+def test_native_actions_require_visible_input():
+    from rivulet.desktop.native_adapter import NativeAdapter
+    adapter = NativeAdapter.__new__(NativeAdapter)
+    adapter._cancel_check = lambda: False
+    calls = []
+    adapter.service = SimpleNamespace(action=lambda scope, params: calls.append(params) or
+                                    SimpleNamespace(to_dict=lambda: {"status": "VERIFIED"}))
+    adapter.scope = SimpleNamespace(to_dict=lambda: {})
+    for action in ("invoke", "set_value", "select", "toggle", "expand"):
+        assert adapter.execute("cua_action", {"action": action})["code"] == "USE_VISIBLE_CUA_INPUT"
+    assert not calls
+    adapter.execute("cua_action", {"action": "click", "foreground": False})
+    assert calls[0]["foreground"] is True

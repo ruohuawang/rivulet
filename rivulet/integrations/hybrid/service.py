@@ -378,14 +378,16 @@ class SharedCuaService:
         try:
             window = self.provider.select_window(hwnd)
             grant = self.authorization_for(scope).authorize_window(window, "control")
-            if activate and not self.provider.api.activate(window):
-                return self._receipt(status="BLOCKED", code="FOREGROUND_AUTHORIZATION_REQUIRED",
-                                     reason_code="FOREGROUND_AUTHORIZATION_REQUIRED",
-                                     error="Windows did not activate the selected window")
             key = self._scope_key(scope)
             self._windows[key] = window
             self._observations.pop(key, None)
             self._native_obs.pop(key, None)
+            if activate and not self.provider.api.activate(window):
+                return self._receipt(status="BLOCKED", code="FOREGROUND_AUTHORIZATION_REQUIRED",
+                                     reason_code="FOREGROUND_AUTHORIZATION_REQUIRED",
+                                     error="Window selected and authorized, but Windows did not activate it",
+                                     observation={"window": window, "authorized": True, "activated": False,
+                                                  "scope": grant["scope"]})
             return self._receipt(
                 status="VERIFIED", route="uia", capability="uia",
                 reason_code="OK", mode="semantic",
@@ -478,21 +480,28 @@ class SharedCuaService:
         obs = self.observe(scope, ObservationRequest(), target=semantic_target)
         if obs.status != "VERIFIED":
             return obs
-        if not (obs.observation or {}).get("uia_complete", False):
+        elements = (obs.observation or {}).get("ui_elements") or []
+        keys = {"element_id": ("id",), "id": ("id",), "automation_id": ("automation_id",),
+                "name": ("name",), "control_type": ("control_type", "role"), "role": ("role",)}
+        criteria = [(names, str(semantic_target[key])) for key, names in keys.items()
+                    if semantic_target.get(key)]
+        matches = [dict(e) for e in elements if not (e.get("sensitive") or e.get("is_password")
+                                                     or e.get("restricted"))
+                   and criteria and all(any(str(e.get(n) or "") == v for n in names)
+                                        for names, v in criteria)]
+        complete = (obs.observation or {}).get("uia_complete", False)
+        # A previously observed runtime ID identifies one element directly.
+        # Name/role searches still require a complete tree to claim uniqueness.
+        exact_id = bool(semantic_target.get("element_id") or semantic_target.get("id"))
+        if not complete and not (exact_id and len(matches) == 1):
             return self._receipt(
                 status="UNKNOWN", code="STALE_OBSERVATION", route=obs.route,
                 reason="The accessibility tree is incomplete; target uniqueness is unknown.",
                 reason_code="UIA_INCOMPLETE", mode=obs.mode,
                 capability=obs.capability, token=obs.token, frame=obs.frame,
-                details={"matches": None, "ambiguous": True}, elapsed_ms=obs.elapsed_ms)
-        elements = (obs.observation or {}).get("ui_elements") or []
-        keys = {"automation_id": ("automation_id",), "name": ("name",),
-                "control_type": ("control_type", "role"), "role": ("role",)}
-        criteria = [(names, str(semantic_target[key])) for key, names in keys.items()
-                    if semantic_target.get(key)]
-        matches = [dict(e) for e in elements if not e.get("sensitive") and not e.get("is_password")
-                   and criteria and all(any(str(e.get(n) or "") == v for n in names)
-                                        for names, v in criteria)]
+                observation={"ui_elements": matches},
+                details={"matches": None, "observed_matches": len(matches), "ambiguous": True},
+                elapsed_ms=obs.elapsed_ms)
         unique = len(matches) == 1
         return self._receipt(
             status="VERIFIED" if unique else "UNKNOWN",
@@ -609,7 +618,10 @@ class SharedCuaService:
             except Exception as exc:
                 out = {"status": "UNKNOWN", "dispatched": None, "error": str(exc)}
             status = str(out.get("status") or "UNKNOWN")
-            dispatched = bool(out.get("dispatched", status != "NOT_EXECUTED"))
+            dispatched = out.get("dispatched") is not False if status == "UNKNOWN" else bool(
+                out.get("dispatched", status not in ("NOT_EXECUTED", "FAILED")))
+            if dispatched and status in ("NOT_EXECUTED", "FAILED"):
+                status = "UNKNOWN"
             if status == "UNKNOWN":
                 # Input may have landed: keep DISPATCHED_UNKNOWN and never replay.
                 self.recovery.mark_dispatched(scope, action_id, route=decision.route,
@@ -624,25 +636,37 @@ class SharedCuaService:
                     scope, action_id,
                     verification={"dispatched": dispatched, "status": status})
             after = out.pop("_observation", None)
+            wants_image = params.get("include_image") is True or action == "screenshot"
             image_request = ObservationRequest(
-                mode="region" if params.get("region") else "full",
-                include_image=params.get("include_image") is True or action == "screenshot")
+                mode=("region" if params.get("region") else "full") if wants_image else "semantic",
+                include_image=wants_image, region=params.get("region") if wants_image else None)
             key = self._scope_key(scope)
-            if after is not None:
-                after_payload = self.observation.publish(
-                    after, request=image_request, scope=scope, route=decision.route,
-                    reason_code=decision.reason_code, receipt_status=status,
-                    native_sink=lambda obs: self._set_native_observation(scope, obs))
-            else:
-                after_payload = self.observation.observe(
-                    scope, window, image_request, route=decision.route,
-                    reason_code=decision.reason_code,
-                    cancelled=lambda: self._scope_cancelled(scope),
-                    native_sink=lambda obs: self._set_native_observation(scope, obs))
-            self._observations[key] = after_payload
-            self._remember_native(scope, str(after_payload.get("token") or ""),
-                                  self._native_observation(scope))
-            if status == "UNKNOWN" and bound_expectation:
+            after_payload = None
+            observation_error = None
+            try:
+                if after is not None and not wants_image:
+                    after_payload = self.observation.publish(
+                        after, request=image_request, scope=scope, route=decision.route,
+                        reason_code=decision.reason_code, receipt_status=status,
+                        native_sink=lambda obs: self._set_native_observation(scope, obs))
+                else:
+                    after_payload = self.observation.observe(
+                        scope, window, image_request, route=decision.route,
+                        reason_code=decision.reason_code,
+                        cancelled=lambda: self._scope_cancelled(scope),
+                        native_sink=lambda obs: self._set_native_observation(scope, obs))
+            except Exception as exc:
+                # Observation is best effort. Never overwrite the dispatch receipt
+                # or permit reuse of the pre-action token if capture fails.
+                observation_error = {"code": getattr(exc, "code", "WORKER_ERROR"),
+                                     "error": str(exc)}
+                self._observations.pop(key, None)
+                self._native_obs.pop(key, None)
+            if after_payload is not None:
+                self._observations[key] = after_payload
+                self._remember_native(scope, str(after_payload.get("token") or ""),
+                                      self._native_observation(scope))
+            if status == "UNKNOWN" and bound_expectation and after_payload is not None:
                 verifier = str(params.get("verifier") or "internal_observation")
                 rec = self.recovery.recover(
                     scope, action_id, fresh_observation=after_payload,
@@ -652,16 +676,18 @@ class SharedCuaService:
                 if rec.get("status") == "VERIFIED":
                     status = "VERIFIED"
             lifecycle = ("VERIFIED" if status == "VERIFIED" else
-                         "UNDISPATCHED" if status == "NOT_EXECUTED" else "DISPATCHED_UNKNOWN")
+                         "DISPATCHED_UNKNOWN" if dispatched else "UNDISPATCHED")
+            payload = after_payload or {}
             return self._receipt(
                 status=status, code=out.get("code") or ("OK" if status == "VERIFIED" else ""),
                 error=str(out.get("error") or ""), route=decision.route,
                 reason=decision.reason, reason_code=decision.reason_code,
                 mode=mode, capability=decision.capability, lifecycle=lifecycle,
-                action=action, action_id=action_id, token=after_payload["token"],
-                frame=after_payload.get("frame"), image=after_payload.get("image"),
-                observation={k: v for k, v in after_payload.items() if k != "image"},
-                details={"receipt": out, "pending": pending.action_id},
+                action=action, action_id=action_id, token=payload.get("token", ""),
+                frame=payload.get("frame"), image=payload.get("image"),
+                observation={k: v for k, v in payload.items() if k != "image"} or None,
+                details={"receipt": out, "pending": pending.action_id,
+                         "observation_error": observation_error},
                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3),
                 metrics=self._metrics[-1] if self._metrics else None)
         except CoreError as exc:

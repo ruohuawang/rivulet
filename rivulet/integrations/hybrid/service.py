@@ -340,8 +340,9 @@ class SharedCuaService:
             "window": window,
             "dom_candidates": stored.get("dom_candidates", []),
             "uia_candidates": stored.get("uia_candidates", stored.get("ui_elements", [])),
-            "uia_available": True, "uia_complete": True,
-            "visual_available": True, "origin": origin, "url": url,
+            "uia_available": bool(stored.get("uia_available", False)),
+            "uia_complete": bool(stored.get("uia_complete", False)),
+            "origin": origin, "url": url,
         })
         return self.router.decide(
             view, target=target, action=action, roi=roi,
@@ -413,7 +414,7 @@ class SharedCuaService:
                                      reason_code="CANCELLED")
             window = self._fresh_window(scope)
             decision = self._decide(scope, window, target=target, action=action,
-                                    roi=roi, strategy=strategy)
+                                    roi=roi, strategy="V" if request.requires_image else strategy)
             if decision.unsupported:
                 return self._receipt(status="UNSUPPORTED", code=decision.error_code or "UNSUPPORTED_ROUTE",
                                      reason=decision.reason, reason_code=decision.reason_code,
@@ -581,14 +582,18 @@ class SharedCuaService:
             mode = str(payload.get("mode") or "semantic")
             target = params.get("semantic_target") or params.get("target") or {}
             decision = self._decide(scope, window, target=target if isinstance(target, dict) else {},
-                                    action={"action": action}, roi=params.get("region"))
+                                    action={"action": action}, roi=params.get("region"),
+                                    strategy="V" if params.get("foreground") is True
+                                    and not params.get("element_id") else "A")
             if decision.unsupported:
                 return self._receipt(status="UNSUPPORTED",
                                      code=decision.error_code or "UNSUPPORTED_ROUTE",
                                      reason=decision.reason, reason_code=decision.reason_code,
                                      action=action, action_id=action_id)
             # Visual coordinate actions must hold a current frame-bearing token.
-            uses_coords = action in VISUAL_ACTIONS and not params.get("element_id")
+            uses_coords = (action in VISUAL_ACTIONS or (
+                params.get("foreground") is True and action in {"type", "key"}
+            )) and not params.get("element_id")
             if uses_coords and (frame.get("width") or 0) <= 0:
                 return self._receipt(
                     status="NOT_EXECUTED", code="TOKEN_REQUIRED_FOR_VISUAL_ACTION",

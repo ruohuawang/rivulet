@@ -383,8 +383,20 @@ class BackgroundDesktop:
                     self.api.require_foreground_point(fresh.window, *point)
                     result = json.loads(act.click(x, y))
                 elif action in {"type", "key"}:
-                    element = next((e for e in fresh.elements if e.get("id") == element_id), None)
-                    if not element or not element.get("focused") or element.get("sensitive") or element.get("restricted"):
+                    if element_id:
+                        element = next((e for e in fresh.elements if e.get("id") == element_id), None)
+                    else:
+                        # The model can act on the visually focused field without
+                        # receiving a control ID. Bind it to the same safe UIA
+                        # control in both observations before sending keyboard input.
+                        old_focus = [e for e in observation.elements if e.get("focused")]
+                        new_focus = [e for e in fresh.elements if e.get("focused")]
+                        element = new_focus[0] if len(old_focus) == len(new_focus) == 1 else None
+                        if element and any(old_focus[0].get(k) != element.get(k)
+                                           for k in ("id", "name", "role", "bounds", "automation_id")):
+                            element = None
+                    if (not element or not element.get("focused") or not element.get("enabled", False)
+                            or element.get("sensitive") or element.get("restricted") or element.get("is_password")):
                         raise BackgroundError("STALE_OBSERVATION", "A focused, non-sensitive element is required")
                     if self.api.base.foreground_hwnd() != ref["hwnd"]:
                         raise BackgroundError("FOREGROUND_AUTHORIZATION_REQUIRED", "Selected window is not foreground")
@@ -515,6 +527,17 @@ class BackgroundDesktop:
                 evidence["expectation"] = self.check_expectation(after, expectation, cancelled=cancelled)
                 collect_timings()
                 verified = evidence["expectation"] is True
+            elif (args.get("foreground") is True and sent and after is not None
+                  and observation.frame is not None and after.frame is not None):
+                # A changed frame or focused control proves observable progress
+                # after dispatch. It does not establish the user's final goal.
+                change = self._image_change(observation, after)
+                old_focus = [e.get("id") for e in observation.elements if e.get("focused")]
+                new_focus = [e.get("id") for e in after.elements if e.get("focused")]
+                focus_changed = len(new_focus) == 1 and new_focus != old_focus
+                evidence["visual_change"] = round(change, 4)
+                evidence["focus_changed"] = focus_changed
+                verified = change > 0.01 or focus_changed
             receipt = {"status": "VERIFIED" if verified else "UNKNOWN", "route": route,
                        "dispatched": sent, "evidence": evidence, "timings_ns": timings}
             if return_observation:

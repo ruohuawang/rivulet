@@ -70,7 +70,7 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_window_select": {"description": "选择并授权桌面窗口。需要真实可见点击时设置 activate=true 激活窗口。",
                           "parameters": {"type": "object", "properties": {"hwnd": {"type": "integer"}, "activate": {"type": "boolean"}},
                                          "required": ["hwnd"], "additionalProperties": False}},
-    "cua_observe": {"description": "观察已授权窗口；默认 semantic，显式请求才获取 region/full 图像。",
+    "cua_observe": {"description": "默认获取已授权窗口的完整截图供视觉定位。region 获取局部图像，semantic 仅在需要辅助诊断时读取控件。",
                     "parameters": {"type": "object", "properties": {
                         "mode": {"type": "string", "enum": ["semantic", "region", "full"]},
                         "include_image": {"type": "boolean"}, "screenshot": {"type": "boolean"},
@@ -79,10 +79,11 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_find": {"description": "按语义目标查找当前窗口元素，返回是否唯一。",
                  "parameters": {"type": "object", "properties": {"semantic_target": {"type": "object"}},
                                 "required": ["semantic_target"], "additionalProperties": False}},
-    "cua_action": {"description": "通过已激活窗口执行真实点击。传 element_id。聚焦后可用 type/key，传同一 element_id，value 为文本或按键。点击可提供具体 expectation。",
+    "cua_action": {"description": "按最新截图的像素坐标 x、y 点击已激活窗口，传 observation_token。聚焦后可用 type/key 和 value。默认返回新截图。",
                    "parameters": {"type": "object", "properties": {
                        "action": {"type": "string"}, "observation_token": {"type": "string"},
                        "element_id": {"type": "string"}, "semantic_target": {"type": "object"},
+                       "x": {"type": "number"}, "y": {"type": "number"},
                        "expectation": {"type": "object"}, "include_image": {"type": "boolean"},
                        "verifier": {"type": "string"}}, "required": ["action"], "additionalProperties": True}},
     "cua_batch": {"description": "执行 1–5 个独立 grounded 且可核验的语义动作。",
@@ -211,7 +212,7 @@ class NativeAdapter:
                 return self._receipt(core.select(self.scope, params.get("hwnd"), activate=params.get("activate") is True))
             if tool_name == "cua_observe":
                 return self._receipt(core.observe(self.scope, ObservationRequest(
-                    mode=params.get("mode", "semantic"),
+                    mode=params.get("mode", "full"),
                     include_image=params.get("include_image") is True,
                     screenshot=params.get("screenshot") is True,
                     visual_localization=params.get("visual_localization") is True,
@@ -225,6 +226,7 @@ class NativeAdapter:
                             "error": "请观察界面并通过 click、type 或 key 操作。", "host": "native"}
                 if action in {"click", "type", "key"}:
                     params["foreground"] = True
+                    params.setdefault("include_image", True)
                 return self._receipt(core.action(self.scope, params))
             if tool_name == "cua_batch":
                 return {"status": "NOT_EXECUTED", "code": "USE_VISIBLE_CUA_INPUT",
@@ -359,6 +361,13 @@ def compact_cua_result(result: dict) -> str:
     observation = result.get("observation")
     if isinstance(observation, dict):
         observation = dict(observation)
+        if observation.get("mode") in ("full", "region"):
+            # UIA remains available inside Core for masking and safety checks.
+            # Visual observations expose pixels without competing target lists.
+            observation.pop("ui_elements", None)
+            observation.pop("uia_available", None)
+            observation.pop("uia_complete", None)
+            observation.pop("dom_candidates", None)
         # The full candidate list duplicates ui_elements and is needed only
         # inside Core for routing and verification.
         observation.pop("uia_candidates", None)

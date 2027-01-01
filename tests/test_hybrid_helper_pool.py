@@ -62,6 +62,7 @@ class FakeProcess:
     """Deterministic in-process stand-in for ``--serve`` helper subprocess."""
 
     def __init__(self, handler):
+        self.pid = 1000
         self.handler = handler
         self.stdin = _Pipe()
         self.stdout = _Pipe()

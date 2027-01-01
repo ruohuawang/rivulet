@@ -37,7 +37,6 @@ TOOL_TO_CORE: dict[str, str] = {
     "cua_resume": "SharedCuaService.resume",
     "cua_cancel": "SharedCuaService.cancel",
     "cua_route": "SharedCuaService.route_info",
-    "cua_browser": "SharedCuaService.browser_open/browser_observe/browser_find/browser_action/browser_verify/browser_release",
     "cua_teach_start": "TeachService.start",
     "cua_teach_pause": "TeachService.pause",
     "cua_teach_resume": "TeachService.resume",
@@ -68,8 +67,8 @@ _OBJ = {"type": "object", "additionalProperties": True}
 NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_windows": {"description": "列出当前可操作的顶层窗口（标题与进程信息），不读取窗口内容。",
                     "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
-    "cua_window_select": {"description": "选择并授权一个桌面窗口（原生入口，与 DSH rivulet_cua_window 语义一致）。",
-                          "parameters": {"type": "object", "properties": {"hwnd": {"type": "integer"}},
+    "cua_window_select": {"description": "选择并授权桌面窗口。需要真实可见点击时设置 activate=true 激活窗口。",
+                          "parameters": {"type": "object", "properties": {"hwnd": {"type": "integer"}, "activate": {"type": "boolean"}},
                                          "required": ["hwnd"], "additionalProperties": False}},
     "cua_observe": {"description": "观察已授权窗口；默认 semantic，显式请求才获取 region/full 图像。",
                     "parameters": {"type": "object", "properties": {
@@ -80,7 +79,7 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_find": {"description": "按语义目标查找当前窗口元素，返回是否唯一。",
                  "parameters": {"type": "object", "properties": {"semantic_target": {"type": "object"}},
                                 "required": ["semantic_target"], "additionalProperties": False}},
-    "cua_action": {"description": "以当前 token 派发一次已验证动作，返回 route/reason/mode/capability/lifecycle。",
+    "cua_action": {"description": "执行已观察的桌面动作。foreground=true 使用已激活窗口的真实点击；传 element_id。聚焦后可用 type/key，传同一 element_id，value 为文本或按键。点击可提供具体 expectation。",
                    "parameters": {"type": "object", "properties": {
                        "action": {"type": "string"}, "observation_token": {"type": "string"},
                        "element_id": {"type": "string"}, "semantic_target": {"type": "object"},
@@ -101,8 +100,6 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_resume": {"description": "重新确认窗口身份与授权后恢复。", "parameters": _OBJ},
     "cua_cancel": {"description": "取消当前任务并停止后续派发。", "parameters": _OBJ},
     "cua_route": {"description": "查看当前能力、路由与 reason code，不派发输入。", "parameters": _OBJ},
-    "cua_browser": {"description": "显式授权单一浏览器实例/tab/origin，并通过共享服务执行 open/observe/find/action/verify/release（action 字段选择操作）。",
-                    "parameters": _OBJ},
     "cua_teach_start": {"description": "开始授权窗口的示范录制。", "parameters": _OBJ},
     "cua_teach_pause": {"description": "暂停录制。", "parameters": _OBJ},
     "cua_teach_resume": {"description": "继续录制。", "parameters": _OBJ},
@@ -211,7 +208,7 @@ class NativeAdapter:
                         "host": "native", "core_version": CORE_VERSION,
                         "windows": windows, "scope": self.scope.to_dict()}
             if tool_name == "cua_window_select":
-                return self._receipt(core.select(self.scope, params.get("hwnd")))
+                return self._receipt(core.select(self.scope, params.get("hwnd"), activate=params.get("activate") is True))
             if tool_name == "cua_observe":
                 return self._receipt(core.observe(self.scope, ObservationRequest(
                     mode=params.get("mode", "semantic"),
@@ -260,8 +257,6 @@ class NativeAdapter:
             if tool_name == "cua_route":
                 return core.route_info(target=params.get("semantic_target") or params.get("target"),
                                        scope=self.scope)
-            if tool_name == "cua_browser":
-                return self._browser(params)
             if tool_name.startswith("cua_teach_"):
                 return self._teach(tool_name[len("cua_teach_"):], params)
             if tool_name.startswith("cua_skill_"):
@@ -274,60 +269,6 @@ class NativeAdapter:
         except Exception as exc:
             return {"status": "FAILED", "code": "WORKER_ERROR", "error": str(exc),
                     "host": "native", "scope": self.scope.to_dict()}
-
-    def _browser(self, params: dict) -> dict:
-        """Route all browser ops through the shared service state machine."""
-        core = self.service
-        op = str(params.get("action") or params.get("op") or "observe")
-        try:
-            if op in ("guidance", "capabilities", "route"):
-                return {"status": "VERIFIED", "code": "OK", "route": "dom",
-                        "host": "native",
-                        "details": {"guidance": core.browser.guidance(),
-                                    "capabilities": core.capability_summary()}}
-            if op in ("open", "authorize"):
-                launch = params.get("launch")
-                if op == "authorize" and not isinstance(launch, bool):
-                    launch = bool(params.get("session_id") or params.get("cdp_endpoint"))
-                return self._receipt(core.browser_open(
-                    self.scope, url=str(params.get("url") or ""),
-                    origin=str(params.get("origin") or ""),
-                    engine=str(params.get("engine") or "firefox"),
-                    instance_id=str(params.get("instance_id") or ""),
-                    tab_id=str(params.get("tab_id") or ""),
-                    cdp_endpoint=str(params.get("cdp_endpoint") or ""),
-                    allowed_origins=tuple(params.get("allowed_origins") or ()),
-                    session_id=str(params.get("session_id") or ""),
-                    launch=launch if isinstance(launch, bool) else None,
-                    goal=str(params.get("goal") or "")))
-            if op == "observe":
-                return self._receipt(core.browser_observe(self.scope, ObservationRequest(
-                    mode=str(params.get("mode") or "semantic"),
-                    include_image=params.get("include_image") is True)))
-            if op in ("find", "target"):
-                target = params.get("target") or params.get("semantic_target") or {}
-                if not target and params.get("selector"):
-                    target = {"selector": str(params.get("selector"))}
-                return self._receipt(core.browser_find(self.scope, dict(target)))
-            if op in ("dispatch", "navigate", "click", "fill", "scroll", "set_value",
-                      "right_click", "double_click", "invoke"):
-                payload = dict(params)
-                if op != "dispatch":
-                    payload["action"] = op
-                return self._receipt(core.browser_action(self.scope, payload))
-            if op == "verify":
-                return self._receipt(core.browser_verify(
-                    self.scope, params.get("expectation") or {},
-                    previous_action_id=str(params.get("previous_action_id") or ""),
-                    verifier=str(params.get("verifier") or "internal_observation")))
-            if op in ("release", "close"):
-                return {"status": "VERIFIED", "code": "OK", "route": "dom",
-                        "host": "native", "details": core.browser_release(self.scope)}
-            return {"status": "NOT_EXECUTED", "code": "INVALID_PARAMETERS",
-                    "error": f"Unsupported browser op: {op}", "host": "native"}
-        except CoreError as exc:
-            return {"status": "BLOCKED", "code": exc.code, "error": exc.message,
-                    "reason_code": exc.code, "details": exc.details, "host": "native"}
 
     def _teach(self, op: str, params: dict) -> dict:
         teach = self.service.teach

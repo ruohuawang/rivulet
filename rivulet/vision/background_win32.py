@@ -48,6 +48,9 @@ class WindowApi:
             (u, "IsChild", w.BOOL, [w.HWND, w.HWND]),
             (u, "IsWindowEnabled", w.BOOL, [w.HWND]),
             (u, "PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
+            (u, "SetForegroundWindow", w.BOOL, [w.HWND]),
+            (u, "WindowFromPoint", w.HWND, [w.POINT]),
+            (u, "GetAncestor", w.HWND, [w.HWND, w.UINT]),
             (u, "PrintWindow", w.BOOL, [w.HWND, w.HDC, w.UINT]),
             (u, "GetDC", w.HDC, [w.HWND]),
             (u, "ReleaseDC", c.c_int, [w.HWND, w.HDC]),
@@ -190,6 +193,26 @@ class WindowApi:
         tick = c.WinDLL("kernel32").GetTickCount
         tick.restype = w.DWORD
         return ((int(tick()) - int(info.time)) & 0xffffffff) < 500
+
+    def activate(self, reference):
+        """Activate only the already selected, identity-checked window."""
+        current = self.require(reference)
+        self.user.SetForegroundWindow(current["hwnd"])
+        return self.base.foreground_hwnd() == current["hwnd"]
+
+    def require_foreground_point(self, reference, x, y):
+        current = self.require(reference)
+        hwnd = current["hwnd"]
+        if self.base.foreground_hwnd() != hwnd:
+            raise BackgroundError("FOREGROUND_AUTHORIZATION_REQUIRED", "Selected window is not foreground")
+        bounds = current["bounds"]
+        point = w.POINT(bounds["left"] + int(x), bounds["top"] + int(y))
+        if not (bounds["left"] <= point.x < bounds["right"] and bounds["top"] <= point.y < bounds["bottom"]):
+            raise BackgroundError("STALE_OBSERVATION", "Point is outside the selected window")
+        hit = self.user.WindowFromPoint(point)
+        if not hit or int(self.user.GetAncestor(hit, 2) or 0) != hwnd:
+            raise BackgroundError("STALE_OBSERVATION", "Another window covers the target point")
+        return point.x, point.y
 
     def require_visual_target(self, hwnd, x, y):
         """Reject known sensitive native controls when UI Automation is unavailable."""

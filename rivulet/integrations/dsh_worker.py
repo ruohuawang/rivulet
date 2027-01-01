@@ -42,7 +42,7 @@ CAPABILITIES = (
     "screenshot", "observe", "wait_for_change", "verify",
     "click", "right_click", "double_click", "move", "drag", "scroll", "type", "key",
     "observation_tokens", "lease", "state", "ring", "heartbeat", "teach", "skill",
-    "hybrid_core", "route", "capability_routing", "browser", "teach_full",
+    "hybrid_core", "route", "capability_routing", "teach_full",
     "skill_runtime", "version_check",
 )
 
@@ -967,72 +967,6 @@ class DshWorker:
             raise CuaError("INVALID_PARAMETERS", f"unsupported core skill operation: {op}")
         raise CuaError("INVALID_PARAMETERS", f"unsupported core method: {method}")
 
-    def _handle_browser(self, params: dict) -> dict:
-        """Explicit instance/tab/origin-authorized browser operations (T2).
-
-        Delegates to the same ``SharedCuaService`` browser state machine used by
-        the native entry (open → observe/find → action → verify → release).
-        """
-        core = self.context.background_sessions.core if self.context.background else None
-        if core is None:
-            from rivulet.integrations.hybrid.service import SharedCuaService
-            core = SharedCuaService(clock=self.context.clock,
-                                    cancel=self.context.request_cancelled)
-        from rivulet.integrations.hybrid.contracts import HostScope, ObservationRequest
-        scope = HostScope(
-            host="dsh",
-            conversation_id=str(params.get("_session_id") or self.context.session_id or "dsh"),
-            run_id=self.context.run_id)
-        op = str(params.get("op") or params.get("action") or "observe")
-        try:
-            if op in ("guidance", "capabilities", "route"):
-                return {"status": "VERIFIED", "code": "OK", "route": "dom",
-                        "details": {"guidance": core.browser.guidance(),
-                                    "capabilities": core.capability_summary()}}
-            if op in ("open", "authorize"):
-                launch = params.get("launch")
-                if op == "authorize" and not isinstance(launch, bool):
-                    # Legacy authorize binds an explicitly attached session/tab.
-                    launch = bool(params.get("session_id") or params.get("cdp_endpoint"))
-                return core.browser_open(
-                    scope, url=str(params.get("url") or ""),
-                    origin=str(params.get("origin") or ""),
-                    engine=str(params.get("engine") or "firefox"),
-                    instance_id=str(params.get("instance_id") or ""),
-                    tab_id=str(params.get("tab_id") or ""),
-                    cdp_endpoint=str(params.get("cdp_endpoint") or ""),
-                    allowed_origins=tuple(params.get("allowed_origins") or ()),
-                    session_id=str(params.get("session_id") or ""),
-                    launch=launch if isinstance(launch, bool) else None,
-                    goal=str(params.get("goal") or "")).to_dict()
-            if op == "observe":
-                return core.browser_observe(scope, ObservationRequest(
-                    include_image=params.get("include_image") is True,
-                    mode=str(params.get("mode") or "semantic"))).to_dict()
-            if op in ("find", "target"):
-                target = params.get("target") or params.get("semantic_target") or {}
-                if not target and params.get("selector"):
-                    target = {"selector": str(params.get("selector"))}
-                return core.browser_find(scope, dict(target)).to_dict()
-            if op in ("dispatch", "click", "fill", "navigate", "scroll", "set_value",
-                      "right_click", "double_click", "invoke"):
-                payload = dict(params)
-                if op != "dispatch":
-                    payload["action"] = op
-                return core.browser_action(scope, payload).to_dict()
-            if op == "verify":
-                return core.browser_verify(
-                    scope, params.get("expectation") or {},
-                    previous_action_id=str(params.get("previous_action_id") or ""),
-                    verifier=str(params.get("verifier") or "internal_observation")).to_dict()
-            if op in ("release", "close"):
-                return {"status": "VERIFIED", "code": "OK", "route": "dom",
-                        "details": core.browser_release(scope)}
-            raise CuaError("INVALID_PARAMETERS", f"unsupported browser operation: {op}")
-        except CoreError as exc:
-            return {"status": "BLOCKED", "code": exc.code, "error": exc.message,
-                    "reason_code": exc.code, "details": exc.details}
-
     def handle_request(self, request: dict) -> dict:
         start = float(self.context.clock())
         method = str(request.get("method") or "")
@@ -1095,8 +1029,6 @@ class DshWorker:
                 return self._response(request, start=start, **self._handle_ring(params))
             if method == "route":
                 return self._response(request, start=start, **self._handle_core("route", params))
-            if method == "browser":
-                return self._response(request, start=start, **self._handle_browser(params))
             if method == "teach":
                 op = str(params.get("op") or params.get("action") or "")
                 if op.startswith("teach_"):

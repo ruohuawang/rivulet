@@ -1,7 +1,7 @@
-"""Strict window-scoped desktop observation and input on Windows.
+"""Window-scoped desktop observation and input on Windows.
 
-Coordinates are pixels in the returned frame. The backend never invokes system
-mouse/keyboard input, changes the clipboard, or activates a window.
+Coordinates are pixels in the returned frame. Foreground input requires an
+explicitly activated, identity-checked window and an explicit foreground action.
 """
 from __future__ import annotations
 
@@ -366,7 +366,53 @@ class BackgroundDesktop:
             if self.api.target_busy(ref["hwnd"]):
                 raise BackgroundError("BLOCKED_POLICY", "User is interacting with the target window")
             element_id = self._element_id(args)
-            if route == "uia":
+            if args.get("foreground") is True:
+                # This path uses real pointer/keyboard input only after the
+                # selected window has been explicitly activated.
+                from rivulet.vision import act
+                route = "foreground"
+                if action == "click":
+                    if element_id:
+                        element = next(e for e in fresh.elements if e.get("id") == element_id)
+                        b = element["bounds"]
+                        point = ((b["left"] + b["right"]) // 2, (b["top"] + b["bottom"]) // 2)
+                    else:
+                        point = self._observation_point(observation, args.get("x"), args.get("y"))
+                    x, y = self.api.require_foreground_point(fresh.window, *point)
+                    self.api.require_visual_target(ref["hwnd"], *point)
+                    self.api.require_foreground_point(fresh.window, *point)
+                    result = json.loads(act.click(x, y))
+                elif action in {"type", "key"}:
+                    element = next((e for e in fresh.elements if e.get("id") == element_id), None)
+                    if not element or not element.get("focused") or element.get("sensitive") or element.get("restricted"):
+                        raise BackgroundError("STALE_OBSERVATION", "A focused, non-sensitive element is required")
+                    if self.api.base.foreground_hwnd() != ref["hwnd"]:
+                        raise BackgroundError("FOREGROUND_AUTHORIZATION_REQUIRED", "Selected window is not foreground")
+                    if action == "key":
+                        from rivulet.vision.key_policy import normalize_combo
+                        keys = normalize_combo(str(args.get("keys") or args.get("value") or ""))
+                        if keys not in {"enter", "tab", "esc", "backspace", "ctrl+a", "shift+tab"}:
+                            raise BackgroundError("BLOCKED_POLICY", "Key is outside the focused input allowlist")
+                        result = json.loads(act.press_key(keys))
+                    else:
+                        value = args.get("value")
+                        if not isinstance(value, str) or any(ord(c) < 32 for c in value):
+                            raise BackgroundError("INVALID_PARAMETERS", "Text must be a single string")
+                        if args.get("replace") is True:
+                            select = json.loads(act.press_key("ctrl+a"))
+                            if select.get("error"):
+                                raise BackgroundError("DISPATCH_FAILED", str(select["error"]), dispatched=True)
+                            sent = True
+                            if self.api.base.foreground_hwnd() != ref["hwnd"]:
+                                raise BackgroundError("FOREGROUND_AUTHORIZATION_REQUIRED", "Window focus changed", dispatched=True)
+                        result = json.loads(act.type_text(value))
+                else:
+                    raise BackgroundError("UNSUPPORTED_ACTION", "Unsupported foreground action")
+                sent = True
+                if result.get("error"):
+                    raise BackgroundError("DISPATCH_FAILED", str(result["error"]), dispatched=True)
+                verified = False
+            elif route == "uia":
                 if not element_id:
                     if action == "scroll" and "x" in args and "y" in args:
                         point = self._point(fresh.frame, args["x"], args["y"], crop=fresh.crop)
@@ -535,4 +581,8 @@ class BackgroundDesktop:
                 return element.get(expectation["property"]) == expectation.get("equals")
         if "window_title" in expectation:
             return observation.window.get("title") == expectation["window_title"]
+        if "window_title_contains" in expectation:
+            text = expectation["window_title_contains"]
+            return isinstance(text, str) and bool(text) and text.casefold() in str(
+                observation.window.get("title") or "").casefold()
         return None

@@ -58,9 +58,6 @@ def parse_dsml(block: str) -> list[ActionCommand]:
                     raise ValueError('DSML 点击参数非法')
                 args.update(button=button, clicks=clicks)
                 name = 'click'
-        elif name == 'open_url':
-            check(('url',), ('url',))
-            args = {'url': params['url']}
         elif name in ('type', 'type_text', 'write', 'say', 'done', 'finish'):
             check(('text', 'summary'))
             if len(params) != 1:

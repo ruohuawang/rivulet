@@ -40,7 +40,7 @@ __all__ = [
     "HostAuthorization", "VersionMismatchError",
 ]
 
-CORE_VERSION = "1.5.4"
+CORE_VERSION = "1.5.5"
 _PROCESS_LOCKS: dict[str, threading.RLock] = {}
 _PROCESS_LOCKS_GUARD = threading.Lock()
 

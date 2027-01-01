@@ -35,7 +35,7 @@ ACTION_VERBS = {
     "move", "hover", "drag", "scroll", "type", "type_text", "write",
     "key", "press", "hotkey", "wait", "sleep", "say", "reply", "tell",
     "done", "finish", "task_done", "stop", "screenshot", "observe", "look",
-    "read_artifact", "open_url",
+    "read_artifact",
 }
 
 # 不改变屏幕状态的动作（不需要动作后 settle 等待）
@@ -222,10 +222,6 @@ def parse_action_line(raw_line: str) -> Optional[ActionCommand]:
             return ActionCommand("scroll", args, line)
 
         # ── 文本/按键 ───────────────────────────────────────────────
-        if verb == "open_url":
-            url = _extract_string(rest)
-            return ActionCommand("open_url", {"url": url}, line) if url else _invalid(line, "open_url 需要网址")
-
         if verb in ("type", "type_text", "write"):
             text = _extract_string(rest)
             if not text:

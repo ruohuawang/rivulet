@@ -100,10 +100,6 @@ class DesktopAuthority:
             return None
 
         kind = _normalize_kind(cmd)
-        if kind == "open_url" and task_id and run_id:
-            url = str((getattr(cmd, "args", {}) or {}).get("url", ""))
-            return DesktopEvidence(str(task_id), str(run_id), (), "", "默认浏览器",
-                                   ("open_url", url), True)
         if not task_id or not run_id or kind not in {"click", "type", "key", "move", "scroll"}:
             return reject('动作类型不受支持或缺少任务身份')
         args = getattr(cmd, "args", {}) or {}
@@ -196,7 +192,7 @@ class DesktopAuthority:
         key = (evidence.task_id, evidence.run_id)
         with self._lock:
             self._run_input.pop(key, None)
-            if not succeeded or _normalize_kind(cmd) == "open_url":
+            if not succeeded:
                 return
             foreground = evidence.snapshot[0]
             if os.path.basename(foreground[1]).lower() != 'explorer.exe':

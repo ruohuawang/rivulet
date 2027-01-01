@@ -21,7 +21,7 @@ from rivulet.stream.actions import ActionCommand, CoordMapper
 
 __all__ = ["ActionExecutor", "DryRunExecutor", "GUI_ACTIONS"]
 
-GUI_ACTIONS = {"click", "move", "drag", "scroll", "type", "key", "open_url"}
+GUI_ACTIONS = {"click", "move", "drag", "scroll", "type", "key"}
 
 
 def _fmt_num(v: Any) -> str:
@@ -77,7 +77,7 @@ class ActionExecutor:
     # ── 主入口 ──────────────────────────────────────────────────
     def execute(self, cmd: ActionCommand, mapper: CoordMapper) -> Dict[str, Any]:
         from rivulet.vision.overlay import agent_cursor
-        with agent_cursor(self.overlay_ring and cmd.name in GUI_ACTIONS - {"open_url"}):
+        with agent_cursor(self.overlay_ring and cmd.name in GUI_ACTIONS):
             return self._execute(cmd, mapper)
 
     def _execute(self, cmd: ActionCommand, mapper: CoordMapper) -> Dict[str, Any]:
@@ -85,19 +85,6 @@ class ActionExecutor:
         a = cmd.args
         if name in ("say", "done", "screenshot"):
             return {"ok": True, "action": name, "name": name, "detail": "", "gui": False}
-        if name == "open_url":
-            from rivulet.stream.browser_launch import open_browser_url, validated_browser_url
-            # The guarded runtime checks the requested destination against the task.
-            # Direct execution still validates URL syntax.
-            url = a.get("url", "")
-            if not validated_browser_url(url, str(url)):
-                return {"ok": False, "action": name, "name": name, "detail": "网址无效", "gui": False}
-            try:
-                ok = open_browser_url(url)
-                return {"ok": ok, "action": name, "name": name, "gui": True,
-                        "detail": "已请求默认浏览器打开网页，请观察页面确认" if ok else "默认浏览器未能启动"}
-            except Exception as exc:
-                return {"ok": False, "action": name, "name": name, "gui": True, "detail": str(exc)}
         try:
             from rivulet.vision import act
         except Exception as e:  # pragma: no cover - 依赖安装环境

@@ -32,6 +32,12 @@ def validate_region(region, orig_width=None, orig_height=None):
     """Normalize a region given in physical window pixels and reject invalid geometry."""
     if not isinstance(region, dict):
         raise BackgroundError("INVALID_PARAMETERS", "A region dict is required")
+    if "width" not in region and "height" not in region and "right" in region and "bottom" in region:
+        try:
+            region = {**region, "width": region["right"] - region["left"],
+                      "height": region["bottom"] - region["top"]}
+        except (KeyError, TypeError):
+            raise BackgroundError("INVALID_PARAMETERS", "Invalid region edges") from None
     values = {}
     for key in ("left", "top", "width", "height"):
         value = region.get(key)

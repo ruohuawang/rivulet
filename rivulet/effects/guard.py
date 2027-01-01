@@ -98,10 +98,6 @@ class GuardedExecutor:
                 cancel_token: Optional[CancelToken] = None,
                 frame_check: Optional[Callable[[int, ActionCommand], tuple]] = None,
                 run_id: str = "", task_goal: str = "") -> dict:
-        if cmd.name == "open_url":
-            from rivulet.stream.browser_launch import validated_browser_url
-            if not validated_browser_url(cmd.args.get("url"), task_goal):
-                return self._denied(cmd, "网址与当前任务目标不匹配，或不是允许的公开网址")
         spec = effect_spec_for_command(cmd, frame_id)
         # frame_id 作为参数/前置条件参与 payload_hash，不进入逻辑身份（B02）
         payload = {"raw": cmd.raw, "args": dict(cmd.args), "frame_id": int(frame_id)}

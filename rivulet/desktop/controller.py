@@ -601,12 +601,6 @@ class DesktopController:
                     pass
 
     def _run_core_loop(self, record: dict, adapter, cancel_check) -> dict:
-        # A standalone request to open a public homepage can use the existing
-        # OS browser launcher. No browser debugging endpoint is required.
-        from rivulet.stream.browser_launch import requested_homepage
-        homepage = requested_homepage(str(record.get("task") or ""))
-        if homepage:
-            return self._open_requested_homepage(record, adapter, cancel_check, homepage)
         llm = getattr(self.runtime, "llm", None)
         client = record.get("model_client") or getattr(llm, "client", None)
         guard = None
@@ -636,6 +630,13 @@ class DesktopController:
                 for r in record["attachments"]) + "；按 artifact_id 受控读取，未上传外部]"
         system_prompt = (
             "你是 Rivulet 桌面任务助手，通过共享 CUA Core 工具操作用户电脑。"
+            "所有任务通过桌面界面完成。打开应用、导航网页、点击和输入均须依据当前观察；"
+            "不得调用网址打开接口、浏览器自动化接口或按网站名称走专用执行分支。"
+            "需要可见点击时，选择窗口并设置 activate=true，再以 cua_action 的 "
+            "foreground=true、element_id 和 action=click 点击观察到的控件。"
+            "在已聚焦的非敏感输入框使用 action=type、value、replace=true 输入；"
+            "用 action=key、value=enter 提交导航，并提供目标页面的 window_title_contains 后置条件。"
+            "每次界面变化后重新观察。窗口标题仅用于核验实际发生的页面变化。"
             "先调用 cua_windows 查看可操作窗口，再用 cua_window_select 选择并申请授权；"
             "用 cua_observe 观察、cua_find/cua_action 执行、cua_verify 核验。"
             "严格遵守回执中的 status、route、reason_code、lifecycle 与 capability；"
@@ -676,53 +677,6 @@ class DesktopController:
                     "error": error or f"模型未完成回复：{stop_reason or 'unknown'}"}
         return {"status": "done", "summary": content,
                 "steps": int(getattr(result, "turns_used", 0) or 0)}
-
-    def _open_requested_homepage(self, record, adapter, cancelled, url) -> dict:
-        """Launch an explicitly requested homepage and verify a browser title."""
-        from pathlib import PureWindowsPath
-        from urllib.parse import urlsplit
-        from rivulet.stream.browser_launch import open_browser_url
-        if cancelled():
-            return {"status": "stopped", "summary": "任务已停止"}
-        service = adapter.service
-        if not service.consent({"title": url, "origin": url}, "control"):
-            return {"status": "error", "error": "浏览器打开请求未获授权"}
-        if cancelled():
-            return {"status": "stopped", "summary": "任务已停止"}
-        if not open_browser_url(url):
-            return {"status": "error", "error": "默认浏览器未能启动"}
-        host = (urlsplit(url).hostname or "").lower()
-        names = {host, host.split(".")[0]}
-        if host == "huggingface.co":
-            names.add("hugging face")
-        browsers = {"firefox.exe", "chrome.exe", "msedge.exe", "brave.exe",
-                    "opera.exe", "vivaldi.exe", "chromium.exe"}
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline and not cancelled():
-            for window in service.provider.list_windows():
-                exe = PureWindowsPath(str(window.get("exe") or "")).name.lower()
-                title = str(window.get("title") or "").lower()
-                if exe in browsers and any(name and name in title for name in names):
-                    selected = adapter.execute("cua_window_select", {"hwnd": window["hwnd"]})
-                    callback = record.get("on_activity")
-                    if callback:
-                        callback({"kind": "result", "tool": "cua_window_select",
-                                  "status": selected.get("status", ""), "route": selected.get("route", "")})
-                    if selected.get("status") == "VERIFIED":
-                        enabled = record.get("preview_enabled")
-                        if callback and callable(enabled) and enabled():
-                            try:
-                                image = service.preview_window(adapter.scope)
-                                if image and enabled():
-                                    callback({"kind": "preview", "tool": "cua_observe", "image": image})
-                            except Exception:
-                                pass
-                        return {"status": "done", "steps": 1,
-                                "summary": f"已请求默认浏览器打开 {url}，并观察到对应的浏览器窗口标题。"}
-            record["cancel"].wait(0.5)
-        if cancelled():
-            return {"status": "stopped", "summary": "任务已停止，浏览器打开请求已发送"}
-        return {"status": "unverified", "summary": f"已请求默认浏览器打开 {url}，尚未核验页面标题。"}
 
     def read_artifact(self, artifact_id: str, task_id: str) -> bytes:
         """按 artifact_id 受控读取附件内容（结构化附件工具，A09）。"""

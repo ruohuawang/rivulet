@@ -41,26 +41,6 @@ def test_preview_is_scoped_and_never_published_to_observation():
     assert calls[0]["include_uia"] is False
 
 
-def test_homepage_launch_verifies_and_forwards_preview(monkeypatch):
-    from rivulet.desktop.controller import DesktopController
-    from rivulet.stream import browser_launch
-    calls = []
-    monkeypatch.setattr(browser_launch, "open_browser_url", lambda url: calls.append(url) or True)
-    service = SimpleNamespace(consent=lambda *a: True,
-        provider=SimpleNamespace(list_windows=lambda: [
-            {"hwnd": 1, "exe": r"C:\Firefox\firefox.exe", "title": "Hugging Face"}]),
-        preview_window=lambda scope: "aW1hZ2U=")
-    adapter = SimpleNamespace(service=service, scope=object(),
-                              execute=lambda *a: {"status": "VERIFIED", "route": "uia"})
-    events = []
-    record = {"cancel": threading.Event(), "on_activity": events.append, "preview_enabled": lambda: True}
-    controller = DesktopController.__new__(DesktopController)
-    result = controller._open_requested_homepage(record, adapter, lambda: False, "https://huggingface.co")
-    assert result["status"] == "done"
-    assert calls == ["https://huggingface.co"]
-    assert any(e.get("kind") == "preview" and e.get("image") for e in events)
-
-
 def test_verify_reports_pending_action_without_recovering_it():
     service = SharedCuaService.__new__(SharedCuaService)
     service.observe = lambda *a: SimpleNamespace(status="VERIFIED", observation={},

@@ -368,7 +368,7 @@ class SharedCuaService:
         frame = getattr(observed, "frame", None)
         return base64.b64encode(frame.jpeg).decode("ascii") if frame else ""
 
-    def select(self, scope: HostScope, hwnd: Any) -> UnifiedReceipt:
+    def select(self, scope: HostScope, hwnd: Any, *, activate: bool = False) -> UnifiedReceipt:
         started = time.monotonic()
         if self._scope_cancelled(scope):
             return self._receipt(status="CANCELLED", code="CANCELLED", reason_code="CANCELLED")
@@ -378,6 +378,10 @@ class SharedCuaService:
         try:
             window = self.provider.select_window(hwnd)
             grant = self.authorization_for(scope).authorize_window(window, "control")
+            if activate and not self.provider.api.activate(window):
+                return self._receipt(status="BLOCKED", code="FOREGROUND_AUTHORIZATION_REQUIRED",
+                                     reason_code="FOREGROUND_AUTHORIZATION_REQUIRED",
+                                     error="Windows did not activate the selected window")
             key = self._scope_key(scope)
             self._windows[key] = window
             self._observations.pop(key, None)
@@ -426,6 +430,17 @@ class SharedCuaService:
                 reason_code=decision.reason_code,
                 cancelled=lambda: self._scope_cancelled(scope),
                 native_sink=lambda obs: self._remember_native(scope, "", obs))
+            if isinstance(target, dict) and target:
+                fields = {"element_id": "id", "id": "id", "automation_id": "automation_id",
+                          "name": "name", "role": "role", "control_type": "role"}
+                criteria = [(fields[k], v) for k, v in target.items() if k in fields and v]
+                if criteria:
+                    matches = [dict(e) for e in payload.get("uia_candidates", [])
+                               if not (e.get("sensitive") or e.get("is_password") or e.get("restricted"))
+                               and all(e.get(k) == v for k, v in criteria)]
+                    seen = {e.get("id") for e in matches}
+                    remainder = [e for e in payload.get("ui_elements", []) if e.get("id") not in seen]
+                    payload["ui_elements"] = (matches + remainder)[:self.observation.max_elements]
             self._observations[key] = payload
             self._remember_native(scope, str(payload.get("token") or ""),
                                   self._native_obs.get(key))
@@ -524,12 +539,35 @@ class SharedCuaService:
                     lifecycle="DISPATCHED_UNKNOWN", action=action,
                     action_id=unresolved[0].action_id)
             token = str(params.get("observation_token") or params.get("frame_id") or "")
+            if not token and params.get("element_id") and action in SEMANTIC_ACTIONS | {"click", "type", "key"}:
+                # IDs are revalidated against the latest native snapshot before
+                # dispatch. Do not require the model to copy opaque tokens.
+                token = str((self._observations.get(self._scope_key(scope)) or {}).get("token") or "")
             ok, token_reason = self._token_valid(scope, token, window)
             if not ok:
                 return self._receipt(status="NOT_EXECUTED", code=token_reason,
                                      reason_code=token_reason, action=action,
                                      action_id=action_id)
             payload = self._observations[self._scope_key(scope)]
+            # A click on an observed element has a concrete focus postcondition.
+            # Keep it with the receipt so a later verifier cannot substitute an
+            # unrelated, already-existing window title.
+            expectation = params.get("expectation")
+            if not expectation and action == "type" and params.get("foreground") is True and params.get("element_id"):
+                if isinstance(params.get("value"), str) and params.get("replace") is True:
+                    expectation = {"element_id": params["element_id"], "value_matches": params["value"]}
+                    params["expectation"] = expectation
+            if not expectation and action == "click" and params.get("element_id"):
+                elements = payload.get("ui_elements") or []
+                target_element = next((e for e in elements if e.get("id") == params["element_id"]), None)
+                if target_element and target_element.get("focused") is False:
+                    expectation = {"element_id": params["element_id"], "property": "focused", "equals": True}
+                    params["expectation"] = expectation
+            baseline = self._check_expectation(self._native_observation(scope), expectation, scope=scope) if expectation else None
+            # A condition already true before dispatch cannot prove the action.
+            bound_expectation = expectation if expectation and baseline is False else None
+            if not bound_expectation:
+                params.pop("expectation", None)
             frame = payload.get("frame") or {}
             mode = str(payload.get("mode") or "semantic")
             target = params.get("semantic_target") or params.get("target") or {}
@@ -560,6 +598,7 @@ class SharedCuaService:
             pending = self.recovery.begin(action_id, scope, window_identity=identity,
                                           fingerprint=fingerprint, route=decision.route,
                                           reason_code=decision.reason_code)
+            pending.verification = {"expected_postcondition": bound_expectation} if bound_expectation else {}
             try:
                 out = self.provider.dispatch(
                     window, action, params,
@@ -603,11 +642,11 @@ class SharedCuaService:
             self._observations[key] = after_payload
             self._remember_native(scope, str(after_payload.get("token") or ""),
                                   self._native_observation(scope))
-            if status == "UNKNOWN" and params.get("expectation"):
+            if status == "UNKNOWN" and bound_expectation:
                 verifier = str(params.get("verifier") or "internal_observation")
                 rec = self.recovery.recover(
                     scope, action_id, fresh_observation=after_payload,
-                    expectation=params["expectation"], verifier=verifier,
+                    expectation=bound_expectation, verifier=verifier,
                     window_identity=identity,
                     verifier_context={"base_dir": str(self.state_dir)})
                 if rec.get("status") == "VERIFIED":
@@ -680,7 +719,9 @@ class SharedCuaService:
         status = "VERIFIED" if check is True else "FAILED" if check is False else "UNKNOWN"
         recovery_result = None
         pending = self.recovery.unresolved(scope, self._identity(self._fresh_window(scope)))
-        if check is True and previous_action_id:
+        record = self.recovery.get(scope, previous_action_id) if previous_action_id else None
+        bound = (record.verification or {}).get("expected_postcondition") if record else None
+        if check is True and previous_action_id and bound and bound == expectation:
             rec = self.recovery.recover(
                 scope, previous_action_id, fresh_observation=obs.observation,
                 expectation=expectation or {}, verifier=verifier,
@@ -688,7 +729,7 @@ class SharedCuaService:
                 verifier_context={"base_dir": str(self.state_dir)})
             recovery_result = rec.get("code")
             status = "VERIFIED" if rec.get("status") == "VERIFIED" else "UNKNOWN"
-        elif pending:
+        elif pending or previous_action_id:
             # A true observation alone does not resolve a dispatched action.
             status = "UNKNOWN"
         return self._receipt(status=status,

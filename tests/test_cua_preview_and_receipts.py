@@ -65,9 +65,13 @@ def test_preview_dialog_lifecycle(monkeypatch):
     monitor = ExecutionMonitor()
     requested = []
     monitor.previewRequested.connect(requested.append)
-    monitor.preview_opt.setChecked(True)
-    assert monitor._preview_window is not None and requested == [True]
+    assert monitor.preview_opt.isChecked()
+    assert monitor._preview_window is None
     monitor.set_active(True)
+    assert monitor._preview_window is not None
+    monitor.preview_opt.setChecked(False)
+    monitor.preview_opt.setChecked(True)
+    assert monitor._preview_window is not None and requested == [False, True]
     image = QImage(20, 20, QImage.Format.Format_RGB32)
     image.fill(0xff123456)
     buffer = QBuffer()
@@ -76,8 +80,31 @@ def test_preview_dialog_lifecycle(monkeypatch):
     monitor.activity({"kind": "preview", "image": base64.b64encode(bytes(buffer.data())).decode()})
     assert not monitor._preview_window._image.isNull()
     monitor.set_active(False)
-    assert monitor._preview_window is not None
+    assert monitor._preview_window is None and monitor.preview_opt.isChecked()
+    monitor.set_active(True)
     monitor._preview_window.close()
     assert monitor._preview_window is None and requested[-1] is False
+    monitor.close()
+    app.processEvents()
+
+
+def test_default_preview_pauses_and_resumes_without_stealing_focus(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from rivulet.desktop.windows.execution_monitor import ExecutionMonitor
+    app = QApplication.instance() or QApplication([])
+    monitor = ExecutionMonitor()
+    requested = []
+    monitor.previewRequested.connect(requested.append)
+    monitor.set_active(True)
+    assert monitor._preview_window.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert monitor._preview_window.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    monitor.set_paused(True)
+    assert not monitor.preview_opt.isChecked() and monitor._preview_window is None
+    monitor.set_paused(False)
+    assert monitor.preview_opt.isChecked() and monitor._preview_window is not None
+    assert requested == [False, True]
+    monitor.set_active(False)
     monitor.close()
     app.processEvents()

@@ -342,7 +342,7 @@ class NativeAdapter:
                 skill_id, scope=self.scope, parameters=params.get("parameters"),
                 revision=params.get("revision"), router=self.service.router,
                 observe=lambda: self.service.observe(self.scope),
-                executor=lambda action, p, step=None: self.service.action(self.scope, {
+                executor=lambda action, p, step=None: self.execute("cua_action", {
                     **p, "action": action, "expectation": (step or {}).get("expectation")}),
                 cancel=self._cancel_check,
                 pause=self.paused.is_set if op == "resume" else (lambda: False))

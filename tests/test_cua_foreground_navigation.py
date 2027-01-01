@@ -67,11 +67,15 @@ def test_native_actions_require_visible_input():
     adapter = NativeAdapter.__new__(NativeAdapter)
     adapter._cancel_check = lambda: False
     calls = []
-    adapter.service = SimpleNamespace(action=lambda scope, params: calls.append(params) or
+    adapter.service = SimpleNamespace(latest_visual_token=lambda scope: "visual-token",
+                                    action=lambda scope, params: calls.append(params) or
                                     SimpleNamespace(to_dict=lambda: {"status": "VERIFIED"}))
     adapter.scope = SimpleNamespace(to_dict=lambda: {})
     for action in ("invoke", "set_value", "select", "toggle", "expand"):
         assert adapter.execute("cua_action", {"action": action})["code"] == "USE_VISIBLE_CUA_INPUT"
     assert not calls
-    adapter.execute("cua_action", {"action": "click", "foreground": False})
+    adapter.execute("cua_action", {"action": "click", "x": 10, "y": 20, "foreground": False})
     assert calls[0]["foreground"] is True
+    assert calls[0]["observation_token"] == "visual-token"
+    assert calls[0]["include_image"] is True
+    assert adapter.execute("cua_action", {"action": "click", "element_id": "x"})["code"] == "USE_VISIBLE_CUA_INPUT"

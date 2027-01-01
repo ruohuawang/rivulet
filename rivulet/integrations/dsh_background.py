@@ -44,7 +44,15 @@ class _LazyWindowProvider:
 
 
 def request_desktop_consent(window: dict, purpose: str = "control") -> bool:
-    """Ask the signed-in Windows user for permission to use this window."""
+    """Honor the shared live CUA setting before requesting a Windows prompt."""
+    from rivulet.cua_preferences import is_cua_preapproved
+    if is_cua_preapproved(purpose):
+        return True
+    return _prompt_desktop_consent(window, purpose)
+
+
+def _prompt_desktop_consent(window: dict, purpose: str = "control") -> bool:
+    """Ask the signed-in Windows user when the purpose is not preapproved."""
     if os.name != "nt":
         return False
     title = str(window.get("title") or "Untitled window")
@@ -54,6 +62,7 @@ def request_desktop_consent(window: dict, purpose: str = "control") -> bool:
         "trial": "run the selected Teach skill in this window",
         "video": "import this video for Teach",
         "register": "register this validated Teach skill",
+        "visual_capture": "share screenshots of this window with the configured AI model provider when sensitive-control masking is incomplete. Known sensitive controls are masked, but unrecognized private content may remain. Screenshots may also be recorded in local diagnostic history",
     }.get(purpose, "access this resource")
     message = (
         f"Allow Rivulet to {description}?\n\n"

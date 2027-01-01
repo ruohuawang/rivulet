@@ -1,12 +1,13 @@
 from rivulet.cua_preferences import save_cua_preferences
 from rivulet.desktop import native_composition
+from rivulet.integrations import dsh_background
 from rivulet.integrations.hybrid.contracts import ObservationMetrics, UnifiedReceipt
 
 
 def test_native_control_uses_live_cua_setting(tmp_path, monkeypatch):
     monkeypatch.setenv("RIVULET_WORKSPACE", str(tmp_path))
     prompts = []
-    monkeypatch.setattr(native_composition, "request_desktop_consent",
+    monkeypatch.setattr(dsh_background, "_prompt_desktop_consent",
                         lambda window, purpose: prompts.append(purpose) or False)
     save_cua_preferences(tmp_path, auto_approve=True, max_steps=9999)
     assert native_composition.native_control_consent({"hwnd": 1}, "control")

@@ -235,7 +235,7 @@ class BackgroundDesktop:
         return result
 
     def observe(self, ref, max_edge=1600, quality=75, include_uia=True, cancelled=None,
-                mode="full", region=None, allow_unmasked=False):
+                mode="full", region=None, allow_unmasked=False, allow_partial_mask=False):
         if mode not in ("semantic", "region", "full"):
             raise BackgroundError("INVALID_PARAMETERS", "Invalid observation mode")
         if not 256 <= int(max_edge) <= 4096 or not 20 <= int(quality) <= 95:
@@ -250,7 +250,8 @@ class BackgroundDesktop:
         result = self._helper({"operation": "observe", "window": before, "max_edge": int(max_edge),
                                "quality": int(quality), "include_uia": bool(include_uia),
                                "mode": mode, "region": region,
-                               "allow_unmasked": bool(allow_unmasked)}, cancelled)
+                               "allow_unmasked": bool(allow_unmasked),
+                               "allow_partial_mask": bool(allow_partial_mask)}, cancelled)
         helper_spawn_ipc_ns = time.monotonic_ns() - helper_start
         after = self.api.require(ref)
         if before["bounds"] != after["bounds"] or before["dpi"] != after["dpi"]:
@@ -263,7 +264,8 @@ class BackgroundDesktop:
         timings_ns["helper_spawn_ipc"] = helper_spawn_ipc_ns
         self._last_timings_ns = timings_ns
         if mode != "semantic":
-            if not allow_unmasked and (not include_uia or not uia_available or not uia_complete):
+            if not (allow_unmasked or allow_partial_mask) and (
+                    not include_uia or not uia_available or not uia_complete):
                 raise BackgroundError("SENSITIVE_MASK_INCOMPLETE",
                                       "Cannot guarantee sensitive element masking before emitting image bytes")
             if not result.get("image"):
@@ -279,6 +281,7 @@ class BackgroundDesktop:
                                         image_bytes=0 if frame is None else len(frame.jpeg),
                                         timings_ns=timings_ns)
         observation._allow_unmasked = bool(allow_unmasked)
+        observation._allow_partial_mask = bool(allow_partial_mask)
         return observation
 
     @staticmethod
@@ -350,6 +353,7 @@ class BackgroundDesktop:
         fresh = self.observe(ref, max_edge=max_edge, mode=observation.mode,
                              region=_region_box(observation.crop),
                              allow_unmasked=getattr(observation, "_allow_unmasked", False),
+                             allow_partial_mask=getattr(observation, "_allow_partial_mask", False),
                              cancelled=cancelled)
         element_id = self._element_id(args)
         if element_id:
@@ -427,7 +431,9 @@ class BackgroundDesktop:
                             or element.get("sensitive") or element.get("restricted") or element.get("is_password")):
                         raise BackgroundError("STALE_OBSERVATION", "A focused, non-sensitive element is required")
                     if self.api.base.foreground_hwnd() != ref["hwnd"]:
-                        raise BackgroundError("FOREGROUND_AUTHORIZATION_REQUIRED", "Selected window is not foreground")
+                        raise BackgroundError("STALE_OBSERVATION",
+                                              "Selected window lost foreground. Reactivate it and observe again; "
+                                              "existing window authorization remains valid.")
                     if action == "key":
                         from rivulet.vision.key_policy import normalize_combo
                         keys = normalize_combo(str(args.get("keys") or args.get("value") or ""))
@@ -535,6 +541,7 @@ class BackgroundDesktop:
                         return self.observe(ref, max_edge=max_edge, mode=observation.mode,
                                             region=_region_box(observation.crop),
                                             allow_unmasked=getattr(observation, "_allow_unmasked", False),
+                                            allow_partial_mask=getattr(observation, "_allow_partial_mask", False),
                                             cancelled=cancelled)
                     if (args.get("foreground") is True and observation.mode != "semantic"
                             and hasattr(self, "_visual_watches")):

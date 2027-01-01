@@ -15,6 +15,8 @@ def env():
     window = {"hwnd": 10, "pid": 20, "process_started": 1, "exe": "test.exe"}
     service = SharedCuaService.__new__(SharedCuaService)
     service._scope_cancelled = lambda scope: False
+    service.authorization_for = lambda scope: SimpleNamespace(
+        authorize_partial_visual_capture=lambda window: False)
     service._scope_key = lambda scope: key
     service._fresh_window = lambda scope: window
     service._token_valid = lambda *a: (True, "OK")
@@ -63,7 +65,7 @@ def test_image_failure_preserves_original_receipt_and_invalidates_token(env):
                                     "element_id": "x", "include_image": True})
     assert result.status == "NOT_EXECUTED" and result.code == "STALE_OBSERVATION"
     assert result.error == "semantic_target_changed"
-    assert result.details["observation_error"]["code"] == "SENSITIVE_MASK_INCOMPLETE"
+    assert result.details["observation_error"]["code"] == "BLOCKED_POLICY"
     assert result.token == "" and scope.key not in service._observations
 
 

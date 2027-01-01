@@ -156,6 +156,7 @@ class SharedCuaService:
         self._observations: dict[str, dict] = {}
         self._native_obs: dict[str, Any] = {}
         self._native_by_token: dict[str, Any] = {}
+        self._action_baselines: dict[tuple[str, str], Any] = {}
         self._metrics: list[dict] = []
 
     # ── scope / authorization / cancellation plumbing ─────────────
@@ -350,6 +351,31 @@ class SharedCuaService:
             fresh_observation=True)
 
     # ── desktop capabilities ───────────────────────────────────────
+    def _visual_capture(self, scope: HostScope, window: dict, capture):
+        """Retry only the incomplete-mask case with a separate scoped grant.
+
+        The shared CUA preference or a scoped consent can authorize a partially
+        masked screenshot. Known sensitive controls remain masked.
+        """
+        auth = getattr(self, "_authorizations", {}).get(self._scope_key(scope))
+        if auth is not None and auth.has_partial_visual_capture(window):
+            return capture(True)
+        try:
+            return capture(False)
+        except BackgroundError as exc:
+            if exc.code != "SENSITIVE_MASK_INCOMPLETE":
+                raise
+        if self._scope_cancelled(scope):
+            raise CoreError("CANCELLED", "Cancelled")
+        auth = self.authorization_for(scope)
+        if not auth.authorize_partial_visual_capture(window):
+            raise CoreError("BLOCKED_POLICY",
+                            "Partial screenshot sharing was not authorized. Select a different window or stop.",
+                            status="BLOCKED")
+        if self._scope_cancelled(scope):
+            raise CoreError("CANCELLED", "Cancelled")
+        return capture(True)
+
     def preview_window(self, scope: HostScope) -> str:
         """Read an authorized window for an opt-in local UI preview.
 
@@ -387,8 +413,8 @@ class SharedCuaService:
             self._observations.pop(key, None)
             self._native_obs.pop(key, None)
             if activate and not self.provider.api.activate(window):
-                return self._receipt(status="BLOCKED", code="FOREGROUND_AUTHORIZATION_REQUIRED",
-                                     reason_code="FOREGROUND_AUTHORIZATION_REQUIRED",
+                return self._receipt(status="BLOCKED", code="STALE_OBSERVATION",
+                                     reason_code="STALE_OBSERVATION",
                                      error="Window selected and authorized, but Windows did not activate it",
                                      observation={"window": window, "authorized": True, "activated": False,
                                                   "scope": grant["scope"]})
@@ -431,11 +457,11 @@ class SharedCuaService:
                     visual_localization=request.visual_localization,
                     region=request.region, purpose=request.purpose)
             key = self._scope_key(scope)
-            payload = self.observation.observe(
+            payload = self._visual_capture(scope, window, lambda partial: self.observation.observe(
                 scope, window, request, route=decision.route,
-                reason_code=decision.reason_code,
+                reason_code=decision.reason_code, allow_partial_mask=partial,
                 cancelled=lambda: self._scope_cancelled(scope),
-                native_sink=lambda obs: self._remember_native(scope, "", obs))
+                native_sink=lambda obs: self._remember_native(scope, "", obs)))
             if isinstance(target, dict) and target:
                 fields = {"element_id": "id", "id": "id", "automation_id": "automation_id",
                           "name": "name", "role": "role", "control_type": "role"}
@@ -459,7 +485,7 @@ class SharedCuaService:
                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3),
                 metrics=self._metrics[-1] if self._metrics else None)
         except CoreError as exc:
-            status = "CANCELLED" if exc.code == "CANCELLED" else "NOT_EXECUTED"
+            status = exc.status if exc.status in ("BLOCKED", "CANCELLED") else "NOT_EXECUTED"
             return self._receipt(status=status, code=exc.code, error=exc.message,
                                  reason_code=exc.code,
                                  elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
@@ -531,6 +557,13 @@ class SharedCuaService:
             return False, "WINDOW_CHANGED"
         return True, "OK"
 
+    def latest_visual_token(self, scope: HostScope) -> str:
+        """Resolve only the latest image-bearing observation for native input."""
+        payload = self._observations.get(self._scope_key(scope)) or {}
+        if payload.get("mode") not in ("full", "region") or not payload.get("image"):
+            return ""
+        return str(payload.get("token") or "")
+
     def action(self, scope: HostScope, params: dict) -> UnifiedReceipt:
         started = time.monotonic()
         params = dict(params or {})
@@ -576,6 +609,30 @@ class SharedCuaService:
                 if target_element and target_element.get("focused") is False:
                     expectation = {"element_id": params["element_id"], "property": "focused", "equals": True}
                     params["expectation"] = expectation
+            if not expectation and action == "click" and not params.get("element_id"):
+                # Bind an internal focus check when the clicked pixel belongs
+                # unambiguously to an editable control. The model still uses
+                # image coordinates and never needs to copy a UIA identifier.
+                native = self._native_observation(scope)
+                if native is not None and getattr(native, "frame", None) is not None:
+                    try:
+                        from rivulet.vision.background import map_frame_to_window_point
+                        x, y = map_frame_to_window_point(native, params.get("x"), params.get("y"))
+                        candidates = [
+                            e for e in native.elements
+                            if str(e.get("role") or "").casefold() in ("edit", "combobox")
+                            and not (e.get("sensitive") or e.get("restricted") or e.get("is_password"))
+                            and e.get("enabled") and e.get("focused") is False
+                            and e.get("bounds", {}).get("left", 0) <= x < e.get("bounds", {}).get("right", 0)
+                            and e.get("bounds", {}).get("top", 0) <= y < e.get("bounds", {}).get("bottom", 0)
+                            and e.get("id")
+                        ]
+                        if len(candidates) == 1:
+                            expectation = {"element_id": candidates[0]["id"],
+                                           "property": "focused", "equals": True}
+                            params["expectation"] = expectation
+                    except (BackgroundError, AttributeError, TypeError, ValueError):
+                        pass
             baseline = self._check_expectation(self._native_observation(scope), expectation, scope=scope) if expectation else None
             # A condition already true before dispatch cannot prove the action.
             bound_expectation = expectation if expectation and baseline is False else None
@@ -616,6 +673,7 @@ class SharedCuaService:
                                           fingerprint=fingerprint, route=decision.route,
                                           reason_code=decision.reason_code)
             pending.verification = {"expected_postcondition": bound_expectation} if bound_expectation else {}
+            before_native = self._native_observation(scope)
             try:
                 out = self.provider.dispatch(
                     window, action, params,
@@ -634,6 +692,11 @@ class SharedCuaService:
                 # Input may have landed: keep DISPATCHED_UNKNOWN and never replay.
                 self.recovery.mark_dispatched(scope, action_id, route=decision.route,
                                               reason_code=decision.reason_code)
+                if (getattr(before_native, "frame", None) is not None
+                        and hasattr(self, "_action_baselines")):
+                    self._action_baselines[(self._scope_key(scope), action_id)] = before_native
+                    while len(self._action_baselines) > _TOKEN_HISTORY_LIMIT:
+                        self._action_baselines.pop(next(iter(self._action_baselines)))
             elif status == "VERIFIED":
                 self.recovery.mark_verified(scope, action_id,
                                             verification={"verifier": "provider_receipt"})
@@ -652,17 +715,17 @@ class SharedCuaService:
             after_payload = None
             observation_error = None
             try:
-                if after is not None and not wants_image:
+                if after is not None and (not wants_image or getattr(after, "frame", None) is not None):
                     after_payload = self.observation.publish(
                         after, request=image_request, scope=scope, route=decision.route,
                         reason_code=decision.reason_code, receipt_status=status,
                         native_sink=lambda obs: self._set_native_observation(scope, obs))
                 else:
-                    after_payload = self.observation.observe(
+                    after_payload = self._visual_capture(scope, window, lambda partial: self.observation.observe(
                         scope, window, image_request, route=decision.route,
-                        reason_code=decision.reason_code,
+                        reason_code=decision.reason_code, allow_partial_mask=partial,
                         cancelled=lambda: self._scope_cancelled(scope),
-                        native_sink=lambda obs: self._set_native_observation(scope, obs))
+                        native_sink=lambda obs: self._set_native_observation(scope, obs)))
             except Exception as exc:
                 # Observation is best effort. Never overwrite the dispatch receipt
                 # or permit reuse of the pre-action token if capture fails.
@@ -744,17 +807,20 @@ class SharedCuaService:
                              details={"steps": receipts})
 
     def verify(self, scope: HostScope, expectation: dict,
-               previous_action_id: str = "", verifier: str = "internal_observation") -> UnifiedReceipt:
+               previous_action_id: str = "", verifier: str = "internal_observation",
+               *, visual: bool = False) -> UnifiedReceipt:
         started = time.monotonic()
-        obs = self.observe(scope, ObservationRequest())
+        obs = self.observe(scope, ObservationRequest(mode="full" if visual else "semantic"))
         if obs.status != "VERIFIED":
             return obs
+        record = self.recovery.get(scope, previous_action_id) if previous_action_id else None
+        bound = (record.verification or {}).get("expected_postcondition") if record else None
+        if previous_action_id and not expectation and bound:
+            expectation = bound
         check = self._check_expectation(obs.observation, expectation or {}, scope=scope)
         status = "VERIFIED" if check is True else "FAILED" if check is False else "UNKNOWN"
         recovery_result = None
         pending = self.recovery.unresolved(scope, self._identity(self._fresh_window(scope)))
-        record = self.recovery.get(scope, previous_action_id) if previous_action_id else None
-        bound = (record.verification or {}).get("expected_postcondition") if record else None
         if check is True and previous_action_id and bound and bound == expectation:
             rec = self.recovery.recover(
                 scope, previous_action_id, fresh_observation=obs.observation,
@@ -763,6 +829,28 @@ class SharedCuaService:
                 verifier_context={"base_dir": str(self.state_dir)})
             recovery_result = rec.get("code")
             status = "VERIFIED" if rec.get("status") == "VERIFIED" else "UNKNOWN"
+        elif visual and previous_action_id and not expectation and record and not bound:
+            key = (self._scope_key(scope), previous_action_id)
+            before = getattr(self, "_action_baselines", {}).get(key)
+            after = self._native_observation(scope)
+            identity = self._identity(self._fresh_window(scope))
+            compare = getattr(self.provider, "_image_change", None)
+            old_frame, new_frame = getattr(before, "frame", None), getattr(after, "frame", None)
+            same_geometry = (old_frame is not None and new_frame is not None and
+                             all(getattr(old_frame, k, None) == getattr(new_frame, k, None)
+                                 for k in ("width", "height", "phys_width", "phys_height"))
+                             and getattr(before, "crop", None) == getattr(after, "crop", None)
+                             and before.window.get("bounds") == after.window.get("bounds"))
+            if (record.lifecycle == "DISPATCHED_UNKNOWN" and record.dispatched
+                    and record.window_identity == identity and same_geometry and callable(compare)
+                    and compare(before, after) > 0.01):
+                # This establishes observable progress only, never task completion.
+                self.recovery.mark_verified(scope, previous_action_id, verification={
+                    "verifier": "visual_progress", "scope": "observable_progress"})
+                self._action_baselines.pop(key, None)
+                status, recovery_result = "VERIFIED", "VISUAL_PROGRESS"
+            else:
+                status = "UNKNOWN"
         elif pending or previous_action_id:
             # A true observation alone does not resolve a dispatched action.
             status = "UNKNOWN"
@@ -772,6 +860,7 @@ class SharedCuaService:
                              reason_code=obs.reason_code, mode=obs.mode,
                              capability=obs.capability, token=obs.token,
                              frame=obs.frame, observation=obs.observation,
+                             image=obs.image if visual else None,
                              details={"expectation": check, "recovery_code": recovery_result,
                                       "pending_action_ids": [r.action_id for r in pending]
                                       if status != "VERIFIED" else []},
@@ -786,26 +875,31 @@ class SharedCuaService:
                 return self._receipt(status="CANCELLED", code="CANCELLED",
                                      reason_code="CANCELLED")
             window = self._fresh_window(scope)
-            out = self.observation.wait_for_change(
+            out = self._visual_capture(scope, window, lambda partial: self.observation.wait_for_change(
                 scope, window, timeout_s=timeout_s, threshold=threshold,
+                allow_partial_mask=partial,
                 request=ObservationRequest(mode="region" if region else "full",
                                            include_image=False,
                                            visual_localization=True, region=region),
                 cancelled=lambda: self._scope_cancelled(scope),
-                native_sink=lambda obs: self._remember_native(scope, "", obs))
+                native_sink=lambda obs: self._remember_native(scope, "", obs)))
             payload = out.get("observation") or {}
+            if payload.get("token"):
+                # The returned token must refer to the same observation that
+                # subsequent actions validate, including on a wait timeout.
+                self._observations[self._scope_key(scope)] = payload
             self._remember_native(scope, str(payload.get("token") or ""),
                                   self._native_obs.get(self._scope_key(scope)))
             return self._receipt(
                 status=out["status"], code=out.get("code", "OK"),
                 route=payload.get("mode", "full"), capability=payload.get("mode", "full"),
                 mode=payload.get("mode", "full"), reason_code="OK",
-                token=payload.get("token"), frame=payload.get("frame"),
+                token=payload.get("token"), frame=payload.get("frame"), image=payload.get("image"),
                 observation={k: v for k, v in payload.items() if k != "image"},
                 details={"changed": out["changed"], "diff": out["diff"]},
                 elapsed_ms=round((time.monotonic() - started) * 1000.0, 3))
         except CoreError as exc:
-            status = "CANCELLED" if exc.code == "CANCELLED" else "NOT_EXECUTED"
+            status = exc.status if exc.status in ("BLOCKED", "CANCELLED") else "NOT_EXECUTED"
             return self._receipt(status=status, code=exc.code, error=exc.message,
                                  reason_code=exc.code)
 
@@ -862,6 +956,9 @@ class SharedCuaService:
         self._stop_unused_visual_watch(window)
         self._observations.pop(key, None)
         self._native_obs.pop(key, None)
+        for baseline_key in list(self._action_baselines):
+            if baseline_key[0] == key:
+                self._action_baselines.pop(baseline_key, None)
         self._scoped_cancel.pop(key, None)
         self._cancelled_scopes.discard(key)
         released_auth = False

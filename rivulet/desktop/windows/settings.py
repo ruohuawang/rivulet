@@ -100,7 +100,7 @@ class SettingsWindow(QWidget):
         shortcut.addLayout(hotkey_row)
         permissions = section("权限与数据")
         permissions.addWidget(self._observe)
-        self._auto_cua = QCheckBox("同意任何 CUA 操作（免逐次审批）")
+        self._auto_cua = QCheckBox("同意 CUA 窗口操作和任务截图（免逐次审批）")
         self._auto_cua.toggled.connect(self._emit_cua_preferences)
         permissions.addWidget(self._auto_cua)
         step_row = QHBoxLayout()
@@ -130,7 +130,8 @@ class SettingsWindow(QWidget):
 
         note = QLabel(
             "权限：工作区内读取放行；工作区外写入/删除/发送消息/上传/危险命令需逐次审批。\n"
-            "截图仅在任务期间采集，不默认长期保存原始屏幕帧；日志自动脱敏密钥与凭证。"
+            "任务截图可发送至当前配置的模型服务。UIA 不完整时仍遮挡已识别的敏感控件，"
+            "未识别的私密内容可能出现在截图和本地诊断日志中。关闭此项可恢复逐次确认。"
         )
         note.setObjectName("Muted")
         note.setWordWrap(True)

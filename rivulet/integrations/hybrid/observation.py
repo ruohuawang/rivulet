@@ -141,6 +141,7 @@ class ObservationService:
     def observe(self, scope: HostScope, window: dict,
                 request: ObservationRequest, *, route: str = "unsupported",
                 reason_code: str = "OK", cancelled: Optional[Callable[[], bool]] = None,
+                allow_partial_mask: bool = False,
                 native_sink: Optional[Callable[[Any], None]] = None) -> dict:
         """Capture one observation using the explicitly requested mode."""
         if self.provider is None:
@@ -158,6 +159,8 @@ class ObservationService:
         }
         if cancelled is not None:
             kwargs["cancelled"] = cancelled
+        if allow_partial_mask:
+            kwargs["allow_partial_mask"] = True
         try:
             observation = self.provider.observe(window, **kwargs)
         except Exception as exc:
@@ -177,6 +180,7 @@ class ObservationService:
                         baseline: Any = None, baseline_token: str = "",
                         request: Optional[ObservationRequest] = None,
                         cancelled: Optional[Callable[[], bool]] = None,
+                        allow_partial_mask: bool = False,
                         native_sink: Optional[Callable[[Any], None]] = None) -> dict:
         """Compare against a real same-scope visual baseline; never diff None."""
         visual_request = ObservationRequest(
@@ -188,7 +192,8 @@ class ObservationService:
             # Explicitly capture the visual baseline for the same scope/window.
             baseline = self.provider.observe(window, max_edge=1600, quality=75,
                                              include_uia=True, mode=visual_request.mode,
-                                             region=visual_request.region, cancelled=cancelled)
+                                             region=visual_request.region, cancelled=cancelled,
+                                             **({"allow_partial_mask": True} if allow_partial_mask else {}))
             baseline_payload = self.publish(
                 baseline, request=visual_request, scope=scope,
                 route="full" if visual_request.mode == "full" else "region",
@@ -205,7 +210,8 @@ class ObservationService:
         def capture():
             return self.provider.observe(window, max_edge=1600, quality=75, include_uia=True,
                                          mode=visual_request.mode, region=visual_request.region,
-                                         cancelled=cancelled)
+                                         cancelled=cancelled,
+                                         **({"allow_partial_mask": True} if allow_partial_mask else {}))
         try:
             observed, diff = VisualScheduler(VisualTiming(poll_s=0.75), sleep=self.sleep).wait_for_change(
                 capture, lambda a, b: visual_diff_ratio(a.frame, b.frame), baseline,

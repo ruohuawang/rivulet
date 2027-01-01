@@ -34,12 +34,7 @@ from rivulet.integrations.hybrid.teach import ModelProviderInterpreter, TeachSer
 
 
 def native_control_consent(window: dict, purpose: str = "control") -> bool:
-    """Honor the live desktop CUA preference for ordinary native control."""
-    if purpose == "control":
-        from rivulet.cua_preferences import read_cua_preferences
-        from rivulet.paths import resolve_workspace_dir
-        if read_cua_preferences(resolve_workspace_dir()).get("auto_approve") is True:
-            return True
+    """Use the same live CUA preference as the DSH host."""
     return request_desktop_consent(window, purpose)
 
 __all__ = [

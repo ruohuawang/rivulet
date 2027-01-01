@@ -49,6 +49,9 @@ class WindowApi:
             (u, "IsWindowEnabled", w.BOOL, [w.HWND]),
             (u, "PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
             (u, "SetForegroundWindow", w.BOOL, [w.HWND]),
+            (u, "GetWindowThreadProcessId", w.DWORD, [w.HWND, c.POINTER(w.DWORD)]),
+            (u, "AttachThreadInput", w.BOOL, [w.DWORD, w.DWORD, w.BOOL]),
+            (u, "ShowWindowAsync", w.BOOL, [w.HWND, c.c_int]),
             (u, "WindowFromPoint", w.HWND, [w.POINT]),
             (u, "GetAncestor", w.HWND, [w.HWND, w.UINT]),
             (u, "PrintWindow", w.BOOL, [w.HWND, w.HDC, w.UINT]),
@@ -64,6 +67,8 @@ class WindowApi:
             fn = getattr(dll, name)
             fn.restype, fn.argtypes = result, args
         self.enum_type = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        self.kernel = c.WinDLL("kernel32", use_last_error=True)
+        self.kernel.GetCurrentThreadId.restype = w.DWORD
         u.EnumWindows.argtypes = [self.enum_type, w.LPARAM]
         u.EnumWindows.restype = w.BOOL
         self.dpi_context = getattr(u, "SetThreadDpiAwarenessContext", None)
@@ -197,14 +202,37 @@ class WindowApi:
     def activate(self, reference):
         """Activate only the already selected, identity-checked window."""
         current = self.require(reference)
-        self.user.SetForegroundWindow(current["hwnd"])
-        return self.base.foreground_hwnd() == current["hwnd"]
+        hwnd = current["hwnd"]
+        if self.user.IsIconic(hwnd):
+            self.user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+        self.user.SetForegroundWindow(hwnd)
+        if self.base.foreground_hwnd() == hwnd:
+            return True
+        # Windows may deny the first request. Attach input queues only for
+        # this explicit activation, and always detach them before returning.
+        foreground = self.base.foreground_hwnd()
+        caller = int(self.kernel.GetCurrentThreadId())
+        target_thread = int(self.user.GetWindowThreadProcessId(hwnd, None) or 0)
+        foreground_thread = int(self.user.GetWindowThreadProcessId(foreground, None) or 0) if foreground else 0
+        attached = []
+        try:
+            for thread_id in dict.fromkeys((foreground_thread, target_thread)):
+                if thread_id and thread_id != caller and self.user.AttachThreadInput(caller, thread_id, True):
+                    attached.append(thread_id)
+            self.require(reference)
+            self.user.SetForegroundWindow(hwnd)
+            return self.base.foreground_hwnd() == hwnd
+        finally:
+            for thread_id in reversed(attached):
+                self.user.AttachThreadInput(caller, thread_id, False)
 
     def require_foreground_point(self, reference, x, y):
         current = self.require(reference)
         hwnd = current["hwnd"]
         if self.base.foreground_hwnd() != hwnd:
-            raise BackgroundError("FOREGROUND_AUTHORIZATION_REQUIRED", "Selected window is not foreground")
+            raise BackgroundError("STALE_OBSERVATION",
+                                  "Selected window lost foreground. Reactivate it with cua_window_select "
+                                  "and observe again; existing window authorization remains valid.")
         bounds = current["bounds"]
         point = w.POINT(bounds["left"] + int(x), bounds["top"] + int(y))
         if not (bounds["left"] <= point.x < bounds["right"] and bounds["top"] <= point.y < bounds["bottom"]):

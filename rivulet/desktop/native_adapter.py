@@ -79,11 +79,11 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_find": {"description": "按语义目标查找当前窗口元素，返回是否唯一。",
                  "parameters": {"type": "object", "properties": {"semantic_target": {"type": "object"}},
                                 "required": ["semantic_target"], "additionalProperties": False}},
-    "cua_action": {"description": "按最新截图的像素坐标 x、y 点击已激活窗口，传 observation_token。聚焦后可用 type/key 和 value。默认返回新截图。",
+    "cua_action": {"description": "按最新截图的像素坐标 x、y 点击已激活窗口。聚焦后可用 type/key 和 value。默认使用最新图像令牌并返回新截图。",
                    "parameters": {"type": "object", "properties": {
                        "action": {"type": "string"}, "observation_token": {"type": "string"},
-                       "element_id": {"type": "string"}, "semantic_target": {"type": "object"},
                        "x": {"type": "number"}, "y": {"type": "number"},
+                       "value": {"type": "string"}, "replace": {"type": "boolean"},
                        "expectation": {"type": "object"}, "include_image": {"type": "boolean"},
                        "verifier": {"type": "string"}}, "required": ["action"], "additionalProperties": True}},
     "cua_batch": {"description": "执行 1–5 个独立 grounded 且可核验的语义动作。",
@@ -92,7 +92,7 @@ NATIVE_TOOL_DEFS: dict[str, dict] = {
     "cua_verify": {"description": "用可信后置条件核验状态并解决 UNKNOWN 回执。",
                    "parameters": {"type": "object", "properties": {
                        "expectation": {"type": "object"}, "previous_action_id": {"type": "string"},
-                       "verifier": {"type": "string"}}, "required": ["expectation"], "additionalProperties": False}},
+                       "verifier": {"type": "string"}}, "additionalProperties": False}},
     "cua_wait": {"description": "显式采集同范围视觉基线并等待变化。",
                  "parameters": {"type": "object", "properties": {
                      "timeout_s": {"type": "number"}, "threshold": {"type": "number"},
@@ -221,12 +221,18 @@ class NativeAdapter:
                 return self._receipt(core.find(self.scope, params.get("semantic_target") or {}))
             if tool_name == "cua_action":
                 action = str(params.get("action") or "")
-                if action in {"invoke", "set_value", "fill", "select", "toggle", "expand"}:
+                if action not in {"click", "type", "key"}:
                     return {"status": "NOT_EXECUTED", "code": "USE_VISIBLE_CUA_INPUT",
                             "error": "请观察界面并通过 click、type 或 key 操作。", "host": "native"}
                 if action in {"click", "type", "key"}:
+                    if (params.get("element_id") or params.get("semantic_target")
+                            or params.get("target")):
+                        return {"status": "NOT_EXECUTED", "code": "USE_VISIBLE_CUA_INPUT",
+                                "error": "请使用最新截图的坐标与图像令牌执行操作。", "host": "native"}
                     params["foreground"] = True
-                    params.setdefault("include_image", True)
+                    params["include_image"] = True
+                    if not params.get("observation_token"):
+                        params["observation_token"] = core.latest_visual_token(self.scope)
                 return self._receipt(core.action(self.scope, params))
             if tool_name == "cua_batch":
                 return {"status": "NOT_EXECUTED", "code": "USE_VISIBLE_CUA_INPUT",
@@ -235,7 +241,7 @@ class NativeAdapter:
                 return self._receipt(core.verify(
                     self.scope, params.get("expectation") or {},
                     params.get("previous_action_id") or "",
-                    params.get("verifier") or "internal_observation"))
+                    params.get("verifier") or "internal_observation", visual=True))
             if tool_name == "cua_wait":
                 return self._receipt(core.wait(
                     self.scope, timeout_s=params.get("timeout_s", 5.0),

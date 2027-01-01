@@ -10,6 +10,16 @@ from rivulet.vision.key_policy import DEFAULT_BLOCKED_COMBOS, normalize_blocked_
 DEFAULT_MAX_STEPS = 9999
 
 
+def is_cua_preapproved(purpose: str, workspace: Path | None = None) -> bool:
+    """Apply the live CUA setting to window control and task screenshots only."""
+    if purpose not in {"control", "visual_capture"}:
+        return False
+    if workspace is None:
+        from rivulet.paths import resolve_workspace_dir
+        workspace = resolve_workspace_dir()
+    return read_cua_preferences(workspace).get("auto_approve") is True
+
+
 def read_cua_preferences(workspace: Path) -> dict:
     try:
         data = json.loads((Path(workspace) / "desktop" / "cua_preferences.json").read_text(encoding="utf-8"))

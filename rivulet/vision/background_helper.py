@@ -79,6 +79,7 @@ def automation_call(api, method, window, request=None, reuse_mta=False):
             automation = Automation()
             try:
                 return ((automation.tree(window), automation.complete) if method == "tree"
+                        else (automation.focused(window), True) if method == "focused"
                         else (automation.act(window, request), True))
             finally:
                 automation = None
@@ -97,8 +98,9 @@ def automation_call(api, method, window, request=None, reuse_mta=False):
             sys.coinit_flags = 0
             with api.physical_pixels():
                 automation = Automation()
-                result["value"] = (automation.tree(window), automation.complete) if method == "tree" else (
-                    automation.act(window, request), True)
+                result["value"] = ((automation.tree(window), automation.complete) if method == "tree"
+                                   else (automation.focused(window), True) if method == "focused"
+                                   else (automation.act(window, request), True))
                 automation = None
         except BaseException as exc:
             result["error"] = exc
@@ -211,6 +213,22 @@ class Automation:
                 continue
         return result
 
+    def focused(self, window):
+        """Read the focused control directly and prove it belongs to this window."""
+        element = self.uia.GetFocusedElement()
+        if not element:
+            return None
+        root = self.uia.ElementFromHandle(int(window["hwnd"]))
+        root_id = self.element_id(root)
+        current = element
+        for _ in range(40):
+            if not current:
+                break
+            if self.element_id(current) == root_id:
+                return self.describe(element, window["bounds"])
+            current = self.uia.RawViewWalker.GetParentElement(current)
+        return None
+
     def act(self, window, request):
         target = str(request.get("element_id") or "")
         if not target:
@@ -278,6 +296,9 @@ def process_window(api, request, reuse_mta=False):
             raise BackgroundError("INVALID_PARAMETERS", "Invalid observation mode")
         include_uia = bool(request.get("include_uia", True))
         allow_unmasked = bool(request.get("allow_unmasked", False))
+        # Only the host's scoped visual authorization may set this flag.
+        # Known sensitive controls are still masked below.
+        allow_partial_mask = request.get("allow_partial_mask") is True
         limit = int(request.get("max_edge", 1600))
         quality = int(request.get("quality", 75))
         timings = {"capture": 0, "uia_walk": 0, "encode": 0}
@@ -299,6 +320,17 @@ def process_window(api, request, reuse_mta=False):
                 result["elements"] = elements
                 result["uia_available"] = True
                 result["uia_complete"] = complete
+                if not complete:
+                    # A bounded tree walk may miss the focused address field.
+                    # Query it directly for local masking and input validation.
+                    try:
+                        focused, _ = (automation_call(api, "focused", window, reuse_mta=True)
+                                      if reuse_mta else automation_call(api, "focused", window))
+                        if isinstance(focused, dict) and focused.get("id"):
+                            elements[:] = [e for e in elements if e.get("id") != focused["id"]]
+                            elements.append(focused)
+                    except Exception:
+                        pass
             except Exception:
                 result["elements"] = []
                 result["uia_available"] = False
@@ -313,7 +345,8 @@ def process_window(api, request, reuse_mta=False):
             result.update(image=None, crop=None, width=0, height=0,
                           physical_width=size[0], physical_height=size[1], timings_ns=timings)
         else:
-            if not (include_uia and result["uia_available"] and result["uia_complete"]) and not allow_unmasked:
+            if not (include_uia and result["uia_available"] and result["uia_complete"]) and not (
+                    allow_unmasked or allow_partial_mask):
                 raise BackgroundError("SENSITIVE_MASK_INCOMPLETE",
                                       "Cannot guarantee sensitive element masking before emitting image bytes")
             # Mask known sensitive and restricted controls before producing any image bytes.

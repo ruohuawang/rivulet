@@ -146,6 +146,27 @@ class HostAuthorization:
         self.clock = clock
         self.lease_path = self.state_dir / "window_leases.json"
         self.scope_path = self.state_dir / "authorizations.json"
+        # Visual fallback grants live only for this authorization instance and
+        # window identity. Never persist them or reuse them across tasks.
+        self._visual_grants: dict[str, bool] = {}
+        self._visual_lock = threading.RLock()
+
+    def authorize_partial_visual_capture(self, window: dict) -> bool:
+        """Ask once before exporting a frame whose UIA mask may be incomplete."""
+        if not self.is_authorized(window):
+            return False
+        key = json.dumps(self.identity(window), ensure_ascii=False, sort_keys=True)
+        with self._visual_lock:
+            if key not in self._visual_grants:
+                self._visual_grants[key] = bool(self.consent(window, "visual_capture"))
+            return self._visual_grants[key]
+
+    def has_partial_visual_capture(self, window: dict) -> bool:
+        if not self.is_authorized(window):
+            return False
+        key = json.dumps(self.identity(window), ensure_ascii=False, sort_keys=True)
+        with self._visual_lock:
+            return self._visual_grants.get(key) is True
 
     def check_version(self, peer_version: Any) -> None:
         if str(peer_version or "") != str(self.core_version):
